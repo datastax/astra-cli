@@ -86,8 +86,15 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
     public boolean $noKeychain = false;
 
     @Option(
+        names = { "--database" },
+        description = "Endpoint of the database you will use MCP with (https://<db-id>-<region>.apps.<astra domain>). The token is bound to that database's MCP URL.",
+        paramLabel = "ENDPOINT"
+    )
+    public Optional<String> $database = Optional.empty();
+
+    @Option(
         names = { "--resource" },
-        description = "RFC 8707 resource indicator sent in the authorize and token requests. Defaults to <login base URL>/v1/mcp.",
+        description = "RFC 8707 resource indicator sent in the authorize and token requests. Overrides --database. No resource is sent when neither is given.",
         paramLabel = "URL",
         hidden = true
     )
@@ -118,7 +125,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
         } else if ($noKeychain) {
             useKeychain = Optional.of(false);
         }
-        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $org, $role, $resource, useKeychain));
+        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $org, $role, $resource, useKeychain, $database));
     }
 
     private OutputHuman handleSuccess(LoginOperation.LoginSuccess s) {

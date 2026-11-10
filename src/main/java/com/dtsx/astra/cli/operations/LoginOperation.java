@@ -7,6 +7,7 @@ import com.dtsx.astra.cli.core.credentials.CredentialStorageFactory;
 import com.dtsx.astra.cli.core.credentials.FileFallbackStorage;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
+import com.dtsx.astra.cli.utils.McpResourceUrl;
 import com.dtsx.astra.cli.utils.ShellUtils;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import com.dtsx.astra.cli.core.datatypes.NEList;
@@ -56,8 +57,6 @@ public class LoginOperation implements Operation<LoginResult> {
     private static final String CALLBACK_PATH = "/callback";
     private static final String CLIENT_ID = "astra-cli";
     private static final String DEFAULT_LOGIN_URL = "https://astra.datastax.com/v1/login";
-    /** Default RFC 8707 resource indicator path, appended to the session base URL. */
-    private static final String DEFAULT_RESOURCE_PATH = "/v1/mcp";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private static final String SUCCESS_HTML = """
@@ -97,6 +96,7 @@ public class LoginOperation implements Operation<LoginResult> {
 
     public record StorageChoice(String label, boolean useKeychain) {}
 
+    /** {@code resource} overrides the one derived from the {@code database} endpoint; with neither, no resource is sent. */
     public record LoginRequest(
         Optional<String> loginBaseUrl,
         Optional<ProfileName> profileName,
@@ -104,21 +104,27 @@ public class LoginOperation implements Operation<LoginResult> {
         Optional<String> orgFlag,
         Optional<String> roleFlag,
         Optional<String> resource,
-        Optional<Boolean> useKeychain
+        Optional<Boolean> useKeychain,
+        Optional<String> database
     ) {
+        /** Back-compat constructor for callers that supply no target database. */
+        public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> orgFlag, Optional<String> roleFlag, Optional<String> resource, Optional<Boolean> useKeychain) {
+            this(loginBaseUrl, profileName, setAsDefault, orgFlag, roleFlag, resource, useKeychain, Optional.empty());
+        }
+
         /** Back-compat constructor for callers that supply resource indicator without storage choice. */
         public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> orgFlag, Optional<String> roleFlag, Optional<String> resource) {
-            this(loginBaseUrl, profileName, setAsDefault, orgFlag, roleFlag, resource, Optional.empty());
+            this(loginBaseUrl, profileName, setAsDefault, orgFlag, roleFlag, resource, Optional.empty(), Optional.empty());
         }
 
         /** Back-compat constructor for callers that don't supply a resource indicator (RFC 8707). */
         public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> orgFlag, Optional<String> roleFlag) {
-            this(loginBaseUrl, profileName, setAsDefault, orgFlag, roleFlag, Optional.empty(), Optional.empty());
+            this(loginBaseUrl, profileName, setAsDefault, orgFlag, roleFlag, Optional.empty(), Optional.empty(), Optional.empty());
         }
 
         /** Back-compat constructor for tests that don't supply org/role flags yet. */
         public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault) {
-            this(loginBaseUrl, profileName, setAsDefault, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+            this(loginBaseUrl, profileName, setAsDefault, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
         }
     }
 
@@ -132,6 +138,15 @@ public class LoginOperation implements Operation<LoginResult> {
 
     @Override
     public LoginResult execute() {
+        // RFC 8707: bind the token to the MCP server it is meant for via the resource parameter,
+        // sent on both the authorization and the token request.
+        final Optional<String> resource;
+        try {
+            resource = request.resource().or(() -> request.database().map(McpResourceUrl::fromDatabaseEndpoint));
+        } catch (IllegalArgumentException e) {
+            return new LoginError(e.getMessage());
+        }
+
         int port;
         try {
             port = findFreePort();
@@ -189,7 +204,6 @@ public class LoginOperation implements Operation<LoginResult> {
         server.start();
 
         val sessionBase = sessionBase();
-        val resource = request.resource().orElse(sessionBase + DEFAULT_RESOURCE_PATH);
 
         try {
             val authorizeUrl = sessionBase + "/v2/oauth/authorize"
@@ -199,7 +213,7 @@ public class LoginOperation implements Operation<LoginResult> {
                 + "&state=" + enc(expectedState)
                 + "&code_challenge=" + enc(codeChallenge)
                 + "&code_challenge_method=S256"
-                + "&resource=" + enc(resource);
+                + resource.map(r -> "&resource=" + enc(r)).orElse("");
 
             ctx.console().println("Opening browser to complete login...");
             ctx.console().println("If a browser window does not open, visit:");
@@ -306,13 +320,13 @@ public class LoginOperation implements Operation<LoginResult> {
         static ExchangeOutcome failure(String error) { return new ExchangeOutcome(null, error, null); }
     }
 
-    private ExchangeOutcome doExchange(String sessionBase, String code, String codeVerifier, String redirectUri, String resource) {
+    private ExchangeOutcome doExchange(String sessionBase, String code, String codeVerifier, String redirectUri, Optional<String> resource) {
         val form = "grant_type=authorization_code"
             + "&code=" + enc(code)
             + "&code_verifier=" + enc(codeVerifier)
             + "&client_id=" + enc(CLIENT_ID)
             + "&redirect_uri=" + enc(redirectUri)
-            + "&resource=" + enc(resource);
+            + resource.map(r -> "&resource=" + enc(r)).orElse("");
 
         try {
             val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();

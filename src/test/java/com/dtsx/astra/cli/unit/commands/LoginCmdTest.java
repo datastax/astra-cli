@@ -155,6 +155,8 @@ public class LoginCmdTest {
         void receives_code_exchanges_for_token_and_writes_profile() {
             val fakeJwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig";
             val fakeCode = "auth-code-abc123";
+            val dbEndpoint = "https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra-dev.datastax.com";
+            val expectedResource = dbEndpoint + "/v1/mcp";
 
             // Spin up a mock POST /v2/oauth/token endpoint
             val mockTokenServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -173,7 +175,7 @@ public class LoginCmdTest {
                 assertThat(params).containsKey("code_verifier");
                 assertThat(params).containsKey("redirect_uri");
 
-                assertThat(params).containsEntry("resource", "http://localhost:" + mockPortHolder.get() + "/v1/mcp");
+                assertThat(params).containsEntry("resource", expectedResource);
 
                 receivedVerifier.set(params.get("code_verifier"));
 
@@ -193,7 +195,12 @@ public class LoginCmdTest {
                 val request = new LoginRequest(
                     Optional.of(loginBaseUrl),
                     Optional.of(ProfileName.mkUnsafe("pkce-profile")),
-                    true
+                    true,
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.of(dbEndpoint)
                 );
                 val future = startOperation(request);
 
@@ -204,7 +211,7 @@ public class LoginCmdTest {
                 assertThat(queryParam(authorizeUrl, "response_type")).isEqualTo("code");
                 assertThat(queryParam(authorizeUrl, "client_id")).isEqualTo("astra-cli");
                 assertThat(queryParam(authorizeUrl, "code_challenge_method")).isEqualTo("S256");
-                assertThat(queryParam(authorizeUrl, "resource")).isEqualTo("http://localhost:" + mockPort + "/v1/mcp");
+                assertThat(queryParam(authorizeUrl, "resource")).isEqualTo(expectedResource);
 
                 val printedChallenge = queryParam(authorizeUrl, "code_challenge");
                 val state = queryParam(authorizeUrl, "state");
@@ -231,6 +238,89 @@ public class LoginCmdTest {
             }
         }
     }
+
+    // -----------------------------------------------------------------------------------------
+    // Test – RFC 8707 resource indicator
+    // -----------------------------------------------------------------------------------------
+
+    @Nested
+    class resource_indicator {
+
+        private static final String FAKE_JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig";
+
+        /** Runs a full login against a mock token endpoint; returns the token request's form params. */
+        @SneakyThrows
+        private Map<String, String> loginAndCaptureTokenRequest(LoginRequestFactory requestFactory, java.util.function.Consumer<String> authorizeUrlCheck) {
+            val tokenParams = new java.util.concurrent.atomic.AtomicReference<Map<String, String>>();
+            val mockServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            mockServer.createContext("/v2/oauth/token", exchange -> {
+                tokenParams.set(parseForm(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+                val resp = ("{\"access_token\":\"" + FAKE_JWT + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}").getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, resp.length);
+                try (val os = exchange.getResponseBody()) { os.write(resp); }
+            });
+            mockServer.start();
+
+            try {
+                val future = startOperation(requestFactory.make("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"));
+                val authorizeUrl = waitForAuthorizeUrl();
+                assertThat(authorizeUrl).isNotNull();
+                authorizeUrlCheck.accept(authorizeUrl);
+
+                sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+            } finally {
+                mockServer.stop(0);
+            }
+            return tokenParams.get();
+        }
+
+        private interface LoginRequestFactory {
+            LoginRequest make(String loginUrl);
+        }
+
+        @Test
+        void no_resource_is_sent_without_a_target_database() {
+            val params = loginAndCaptureTokenRequest(
+                url -> new LoginRequest(Optional.of(url), Optional.of(ProfileName.mkUnsafe("nores-profile")), false),
+                authorizeUrl -> assertThat(authorizeUrl).doesNotContain("resource=")
+            );
+
+            assertThat(params).doesNotContainKey("resource");
+        }
+
+        @Test
+        void explicit_resource_wins_over_database() {
+            val params = loginAndCaptureTokenRequest(
+                url -> new LoginRequest(
+                    Optional.of(url), Optional.of(ProfileName.mkUnsafe("explicit-profile")), false,
+                    Optional.empty(), Optional.empty(),
+                    Optional.of("https://explicit.example/v1/mcp"), Optional.empty(),
+                    Optional.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com")
+                ),
+                authorizeUrl -> assertThat(queryParam(authorizeUrl, "resource")).isEqualTo("https://explicit.example/v1/mcp")
+            );
+
+            assertThat(params).containsEntry("resource", "https://explicit.example/v1/mcp");
+        }
+
+        @Test
+        @SneakyThrows
+        void invalid_database_endpoint_fails_before_opening_the_browser() {
+            val future = startOperation(new LoginRequest(
+                Optional.of("http://localhost:1/v1/login"), Optional.of(ProfileName.mkUnsafe("baddb-profile")), false,
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.of("https://example.com")
+            ));
+
+            assertThat(future.get(10, TimeUnit.SECONDS))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .satisfies(e -> assertThat(e.message()).contains("Not a valid Astra database endpoint"));
+            assertThat(ctx.rawOutput().stream().map(TestCliContext.OutputLine::unwrap)).noneMatch(l -> l.contains("authorize"));
+        }
+    }
+
 
     // -----------------------------------------------------------------------------------------
     // Test – state mismatch
