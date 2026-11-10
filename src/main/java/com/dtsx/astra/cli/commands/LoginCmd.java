@@ -38,12 +38,8 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
     command = "${cli.name} login --name my-org"
 )
 @Example(
-    comment = "Log in and select a specific organization",
-    command = "${cli.name} login --org my-org-name"
-)
-@Example(
-    comment = "Log in and select a specific role within an organization",
-    command = "${cli.name} login --org my-org-name --role Database Administrator"
+    comment = "Log in for MCP access to a specific database",
+    command = "${cli.name} login --database https://<db-id>-<region>.apps.astra.datastax.com"
 )
 public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
     @Option(
@@ -58,32 +54,6 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
         description = "Do not set this profile as the default profile."
     )
     public boolean $noDefault = false;
-
-    @Option(
-        names = { "--org" },
-        description = "Organization name or ID to use. Prompted interactively if omitted and multiple orgs are available. Ignored when the browser login already selected an organization.",
-        paramLabel = "ORG"
-    )
-    public Optional<String> $org = Optional.empty();
-
-    @Option(
-        names = { "--role" },
-        description = "Role name or ID to use within the selected organization. Prompted interactively if omitted and multiple roles are available. Ignored when the browser login already selected a role.",
-        paramLabel = "ROLE"
-    )
-    public Optional<String> $role = Optional.empty();
-
-    @Option(
-        names = { "--keychain", "--keyring" },
-        description = "Store credentials in the OS keychain without prompting."
-    )
-    public boolean $keychain = false;
-
-    @Option(
-        names = { "--no-keychain", "--no-keyring" },
-        description = "Store credentials in the configuration file (~/.astrarc) instead of the OS keychain."
-    )
-    public boolean $noKeychain = false;
 
     @Option(
         names = { "--database" },
@@ -119,13 +89,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Override
     protected Operation<LoginResult> mkOperation() {
-        Optional<Boolean> useKeychain = Optional.empty();
-        if ($keychain) {
-            useKeychain = Optional.of(true);
-        } else if ($noKeychain) {
-            useKeychain = Optional.of(false);
-        }
-        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $org, $role, $resource, useKeychain, $database));
+        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database));
     }
 
     private OutputHuman handleSuccess(LoginOperation.LoginSuccess s) {

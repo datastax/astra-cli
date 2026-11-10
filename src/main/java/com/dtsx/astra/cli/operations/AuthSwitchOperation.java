@@ -6,9 +6,6 @@ import com.dtsx.astra.cli.core.config.AstraConfig.StoredCsToken;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.datatypes.NEList;
 import com.dtsx.astra.cli.core.models.AstraToken;
-import com.dtsx.astra.cli.operations.LoginOperation.OrgInfo;
-import com.dtsx.astra.cli.operations.LoginOperation.OrgRoleSelection;
-import com.dtsx.astra.cli.operations.LoginOperation.RoleInfo;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.val;
@@ -57,6 +54,19 @@ public class AuthSwitchOperation implements Operation<AuthSwitchOperation.Switch
     public sealed interface SwitchResult {}
     public record SwitchSuccess(ProfileName profileName, String orgName, String roleName) implements SwitchResult {}
     public record SwitchError(String message) implements SwitchResult {}
+
+    /**
+     * An org+role pair. {@code orgId}/{@code roleId} are the UUIDs that go to POST /v2/oauth/client-token.
+     * {@code orgName}/{@code roleName} are the display names stored in the profile for
+     * {@code auth switch} to use without a network call.
+     */
+    public record OrgRoleSelection(String orgId, String orgName, String roleId, String roleName) {}
+
+    /** One org entry returned by GET /v2/oauth/userinfo. */
+    public record OrgInfo(String id, String name, List<RoleInfo> roles) {}
+
+    /** One role entry within an org returned by GET /v2/oauth/userinfo. */
+    public record RoleInfo(String id, String name) {}
 
     private final CliContext ctx;
     private final SwitchRequest request;

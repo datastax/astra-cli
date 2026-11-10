@@ -3,14 +3,11 @@ package com.dtsx.astra.cli.operations;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
-import com.dtsx.astra.cli.core.credentials.CredentialStorageFactory;
-import com.dtsx.astra.cli.core.credentials.FileFallbackStorage;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
 import com.dtsx.astra.cli.utils.McpResourceUrl;
 import com.dtsx.astra.cli.utils.ShellUtils;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
-import com.dtsx.astra.cli.core.datatypes.NEList;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import lombok.RequiredArgsConstructor;
@@ -32,7 +29,6 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -48,7 +44,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li>Generate a random {@code code_verifier}; derive {@code code_challenge = BASE64URL(SHA256(verifier))}.</li>
  *   <li>Open {@code <session>/v2/oauth/authorize} in the browser with the challenge and a random {@code state}.</li>
  *   <li>Receive {@code ?code=&state=} on {@code http://localhost:<port>/callback}.</li>
- *   <li>Exchange the code + verifier at {@code POST <session>/v2/oauth/token} (back channel) for a JWT.</li>
+ *   <li>Exchange the code + verifier at {@code POST <session>/v2/oauth/token} (back channel) for a Bearer JWT, which becomes the profile token.</li>
  * </ol>
  */
 @RequiredArgsConstructor
@@ -80,51 +76,16 @@ public class LoginOperation implements Operation<LoginResult> {
     private final CliContext ctx;
     private final LoginRequest request;
 
-    /**
-     * An org+role pair chosen by the user (or passed via flags) after the PKCE login.
-     * {@code orgId}/{@code roleId} are the UUIDs that go to POST /v2/oauth/client-token.
-     * {@code orgName}/{@code roleName} are the display names stored in the profile for
-     * {@code auth switch} to use without a network call.
-     */
-    public record OrgRoleSelection(String orgId, String orgName, String roleId, String roleName) {}
-
-    /** One org entry returned by GET /v2/oauth/userinfo. */
-    public record OrgInfo(String id, String name, List<RoleInfo> roles) {}
-
-    /** One role entry within an org returned by GET /v2/oauth/userinfo. */
-    public record RoleInfo(String id, String name) {}
-
-    public record StorageChoice(String label, boolean useKeychain) {}
-
     /** {@code resource} overrides the one derived from the {@code database} endpoint; with neither, no resource is sent. */
     public record LoginRequest(
         Optional<String> loginBaseUrl,
         Optional<ProfileName> profileName,
         boolean setAsDefault,
-        Optional<String> orgFlag,
-        Optional<String> roleFlag,
         Optional<String> resource,
-        Optional<Boolean> useKeychain,
         Optional<String> database
     ) {
-        /** Back-compat constructor for callers that supply no target database. */
-        public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> orgFlag, Optional<String> roleFlag, Optional<String> resource, Optional<Boolean> useKeychain) {
-            this(loginBaseUrl, profileName, setAsDefault, orgFlag, roleFlag, resource, useKeychain, Optional.empty());
-        }
-
-        /** Back-compat constructor for callers that supply resource indicator without storage choice. */
-        public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> orgFlag, Optional<String> roleFlag, Optional<String> resource) {
-            this(loginBaseUrl, profileName, setAsDefault, orgFlag, roleFlag, resource, Optional.empty(), Optional.empty());
-        }
-
-        /** Back-compat constructor for callers that don't supply a resource indicator (RFC 8707). */
-        public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> orgFlag, Optional<String> roleFlag) {
-            this(loginBaseUrl, profileName, setAsDefault, orgFlag, roleFlag, Optional.empty(), Optional.empty(), Optional.empty());
-        }
-
-        /** Back-compat constructor for tests that don't supply org/role flags yet. */
         public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault) {
-            this(loginBaseUrl, profileName, setAsDefault, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+            this(loginBaseUrl, profileName, setAsDefault, Optional.empty(), Optional.empty());
         }
     }
 
@@ -236,7 +197,7 @@ public class LoginOperation implements Operation<LoginResult> {
 
         if (callback.error().isPresent()) {
             if (callback.error().get().equals("access_denied")) {
-                return new LoginError("Login was cancelled, or the organization/role selection was rejected (access_denied)"
+                return new LoginError("Login was cancelled or the login request was denied (access_denied)"
                     + callback.errorDescription().map(d -> ": " + d).orElse("") + ". No profile was saved.");
             }
             return new LoginError("Login was rejected: " + callback.error().get()
@@ -253,15 +214,7 @@ public class LoginOperation implements Operation<LoginResult> {
         if (exchange.error() != null) {
             return new LoginError(exchange.error());
         }
-        val rawToken = exchange.accessToken();
-
-        // Use the browser's org+role selection when the token response carries one; otherwise fetch the
-        // org+role list and prompt (or use flags). Non-fatal on failure.
-        val orgRole = (exchange.selection() != null)
-            ? warnIfFlagsConflict(exchange.selection())
-            : promptOrgRole(sessionBase, rawToken);
-
-        val token = AstraToken.mkUnsafe(rawToken);
+        val token = AstraToken.mkUnsafe(exchange.accessToken());
         val profileName = request.profileName().orElse(ProfileName.mkUnsafe("default"));
 
         val config = AstraConfig.readAstraConfigFile(ctx, null, true);
@@ -272,8 +225,6 @@ public class LoginOperation implements Operation<LoginResult> {
                 modCtx.setDefault(profileName);
             }
         });
-
-        provisionCsToken(config, sessionBase, rawToken, profileName, orgRole);
 
         return new LoginSuccess(profileName, request.setAsDefault());
     }
@@ -311,13 +262,10 @@ public class LoginOperation implements Operation<LoginResult> {
     // Back-channel token exchange
     // -----------------------------------------------------------------------------------------
 
-    /**
-     * Exactly one of {@code accessToken} / {@code error} is non-null. {@code selection} is the browser's
-     * org+role choice from the token response, or null when the response carries none.
-     */
-    private record ExchangeOutcome(String accessToken, String error, OrgRoleSelection selection) {
-        static ExchangeOutcome ok(String accessToken, OrgRoleSelection selection) { return new ExchangeOutcome(accessToken, null, selection); }
-        static ExchangeOutcome failure(String error) { return new ExchangeOutcome(null, error, null); }
+    /** Exactly one of {@code accessToken} / {@code error} is non-null. */
+    private record ExchangeOutcome(String accessToken, String error) {
+        static ExchangeOutcome ok(String accessToken) { return new ExchangeOutcome(accessToken, null); }
+        static ExchangeOutcome failure(String error) { return new ExchangeOutcome(null, error); }
     }
 
     private ExchangeOutcome doExchange(String sessionBase, String code, String codeVerifier, String redirectUri, Optional<String> resource) {
@@ -361,243 +309,13 @@ public class LoginOperation implements Operation<LoginResult> {
                 return ExchangeOutcome.failure("Token exchange succeeded but the response had no access_token.");
             }
 
-            // Optional browser selection; a blank field counts as absent and names fall back to ids.
-            val orgId = body.path("org_id").asText("");
-            val roleId = body.path("role_id").asText("");
-            OrgRoleSelection selection = null;
-            if (!orgId.isBlank() && !roleId.isBlank()) {
-                val orgName = body.path("org_name").asText("");
-                val roleName = body.path("role_name").asText("");
-                selection = new OrgRoleSelection(orgId, orgName.isBlank() ? orgId : orgName, roleId, roleName.isBlank() ? roleId : roleName);
-            }
-            return ExchangeOutcome.ok(accessToken, selection);
+            return ExchangeOutcome.ok(accessToken);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return ExchangeOutcome.failure("Token exchange was interrupted.");
         } catch (IOException | IllegalArgumentException e) {
             return ExchangeOutcome.failure("Token exchange failed: " + e.getMessage());
         }
-    }
-
-    // -----------------------------------------------------------------------------------------
-    // Org+role selection (PKCE-02)
-    // -----------------------------------------------------------------------------------------
-
-    /** The browser selection wins; a {@code --org}/{@code --role} flag that matches it by neither id nor name (case-insensitive) is ignored with a warning. */
-    private OrgRoleSelection warnIfFlagsConflict(OrgRoleSelection selection) {
-        request.orgFlag()
-            .filter(f -> !f.equalsIgnoreCase(selection.orgId()) && !f.equalsIgnoreCase(selection.orgName()))
-            .ifPresent(f -> ctx.console().println("Warning: --org '" + f + "' is ignored; using the organization selected in the browser."));
-        request.roleFlag()
-            .filter(f -> !f.equalsIgnoreCase(selection.roleId()) && !f.equalsIgnoreCase(selection.roleName()))
-            .ifPresent(f -> ctx.console().println("Warning: --role '" + f + "' is ignored; using the role selected in the browser."));
-        return selection;
-    }
-
-    /**
-     * Fetches the user's available orgs+roles from GET /v2/oauth/userinfo, then
-     * either uses the {@code --org}/{@code --role} flags or prompts interactively.
-     * Returns {@code null} if the org list cannot be fetched or selection fails
-     * (provisionCsToken skips gracefully in that case).
-     */
-    private OrgRoleSelection promptOrgRole(String sessionBase, String rawToken) {
-        val orgs = fetchOrgs(sessionBase, rawToken);
-        if (orgs == null || orgs.isEmpty()) {
-            return null;
-        }
-
-        // Resolve org: flag → single-org auto-select → interactive prompt.
-        OrgInfo chosenOrg;
-        if (request.orgFlag().isPresent()) {
-            val orgFlagVal = request.orgFlag().get();
-            chosenOrg = orgs.stream()
-                .filter(o -> o.id().equals(orgFlagVal) || o.name().equalsIgnoreCase(orgFlagVal))
-                .findFirst().orElse(null);
-            if (chosenOrg == null) {
-                ctx.console().println("Warning: --org '" + orgFlagVal + "' did not match any available org; skipping AstraCS provisioning.");
-                return null;
-            }
-        } else if (orgs.size() == 1) {
-            chosenOrg = orgs.getFirst();
-        } else {
-            val orgOptions = NEList.parse(orgs).orElse(null);
-            if (orgOptions == null) return null;
-            chosenOrg = ctx.console().select("Select an organization:")
-                .options(orgOptions)
-                .requireAnswer()
-                .mapper(OrgInfo::name)
-                .fallbackFlag("--org")
-                .fix(ctx.originalArgs(), "--org <org>")
-                .clearAfterSelection();
-        }
-
-        // Resolve role: flag → single-role auto-select → interactive prompt.
-        val roles = chosenOrg.roles();
-        if (roles.isEmpty()) {
-            ctx.console().println("Warning: org '" + chosenOrg.name() + "' has no roles; skipping AstraCS provisioning.");
-            return null;
-        }
-
-        RoleInfo chosenRole;
-        if (request.roleFlag().isPresent()) {
-            val roleFlagVal = request.roleFlag().get();
-            chosenRole = roles.stream()
-                .filter(r -> r.id().equals(roleFlagVal) || r.name().equalsIgnoreCase(roleFlagVal))
-                .findFirst().orElse(null);
-            if (chosenRole == null) {
-                ctx.console().println("Warning: --role '" + roleFlagVal + "' did not match any available role; skipping AstraCS provisioning.");
-                return null;
-            }
-        } else if (roles.size() == 1) {
-            chosenRole = roles.getFirst();
-        } else {
-            val roleOptions = NEList.parse(roles).orElse(null);
-            if (roleOptions == null) return null;
-            chosenRole = ctx.console().select("Select a role for " + chosenOrg.name() + ":")
-                .options(roleOptions)
-                .requireAnswer()
-                .mapper(RoleInfo::name)
-                .fallbackFlag("--role")
-                .fix(ctx.originalArgs(), "--role <role>")
-                .clearAfterSelection();
-        }
-
-        return new OrgRoleSelection(chosenOrg.id(), chosenOrg.name(), chosenRole.id(), chosenRole.name());
-    }
-
-    /**
-     * Calls GET /v2/oauth/userinfo to retrieve the user's available orgs+roles.
-     * Returns null on any error (caller treats null as "skip provisioning").
-     */
-    private List<OrgInfo> fetchOrgs(String sessionBase, String rawToken) {
-        try {
-            val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-            val httpReq = HttpRequest.newBuilder()
-                .uri(URI.create(sessionBase + "/v2/oauth/userinfo"))
-                .timeout(Duration.ofSeconds(15))
-                .header("Authorization", "Bearer " + rawToken)
-                .GET()
-                .build();
-            val httpResp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
-
-            if (httpResp.statusCode() != 200) {
-                ctx.console().println("Warning: could not fetch org list (HTTP " + httpResp.statusCode() + "); skipping org/role selection.");
-                return null;
-            }
-
-            val mapper = new ObjectMapper();
-            val root = mapper.readTree(httpResp.body());
-            val orgsNode = root.path("orgs");
-            if (!orgsNode.isArray()) return List.of();
-
-            val result = new java.util.ArrayList<OrgInfo>();
-            for (val orgNode : orgsNode) {
-                val orgId = orgNode.path("id").asText("");
-                val orgName = orgNode.path("name").asText("");
-                val rolesList = new java.util.ArrayList<RoleInfo>();
-                for (val roleNode : orgNode.path("roles")) {
-                    rolesList.add(new RoleInfo(roleNode.path("id").asText(""), roleNode.path("name").asText("")));
-                }
-                result.add(new OrgInfo(orgId, orgName, List.copyOf(rolesList)));
-            }
-            return List.copyOf(result);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return null;
-        } catch (IOException | IllegalArgumentException e) {
-            ctx.console().println("Warning: failed to fetch org list: " + e.getMessage());
-            return null;
-        }
-    }
-
-    // -----------------------------------------------------------------------------------------
-    // AstraCS provisioning (non-fatal: the JWT login itself already succeeded)
-    // -----------------------------------------------------------------------------------------
-
-    private void provisionCsToken(AstraConfig config, String sessionBase, String rawToken,
-                                  ProfileName profileName, OrgRoleSelection orgRole) {
-        if (orgRole == null) {
-            return;
-        }
-
-        try {
-            val mapper = new ObjectMapper();
-            val bodyJson = mapper.writeValueAsString(
-                Map.of("orgId", orgRole.orgId(), "roles", List.of(orgRole.roleId())));
-
-            val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-            val httpReq = HttpRequest.newBuilder()
-                .uri(URI.create(sessionBase + "/v2/oauth/client-token"))
-                .timeout(Duration.ofSeconds(15))
-                .header("Authorization", "Bearer " + rawToken)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(bodyJson))
-                .build();
-            val httpResp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
-
-            if (httpResp.statusCode() != 200) {
-                ctx.console().println("Warning: AstraCS token provisioning failed (HTTP " + httpResp.statusCode() + ").");
-                return;
-            }
-
-            val csTokenValue = mapper.readTree(httpResp.body()).path("token").asText(null);
-            if (csTokenValue == null || csTokenValue.isBlank()) {
-                ctx.console().println("Warning: AstraCS token provisioning returned no token field.");
-                return;
-            }
-
-            val csToken = AstraToken.mkUnsafe(csTokenValue);
-            val useKeychain = promptStorageChoice();
-            config.modify(modCtx -> {
-                modCtx.setCsToken(profileName, csToken, useKeychain);
-                modCtx.setOrgRoleMeta(profileName, orgRole.orgId(), orgRole.orgName(), orgRole.roleId(), orgRole.roleName());
-                if (request.setAsDefault()) {
-                    modCtx.setCsToken(ProfileName.mkUnsafe("default"), csToken, useKeychain);
-                    modCtx.setOrgRoleMeta(ProfileName.mkUnsafe("default"), orgRole.orgId(), orgRole.orgName(), orgRole.roleId(), orgRole.roleName());
-                }
-            });
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            ctx.console().println("Warning: AstraCS token provisioning was interrupted.");
-        } catch (IOException | IllegalArgumentException e) {
-            ctx.console().println("Warning: AstraCS token provisioning failed: " + e.getMessage());
-        }
-    }
-
-    // -----------------------------------------------------------------------------------------
-    // Credential Storage Selection
-    // -----------------------------------------------------------------------------------------
-
-    private boolean promptStorageChoice() {
-        val manager = CredentialStorageFactory.get();
-        if (manager instanceof FileFallbackStorage) {
-            return false;
-        }
-        if (request.useKeychain().isPresent()) {
-            return request.useKeychain().get();
-        }
-        if (ctx.isNotTty()) {
-            return true;
-        }
-
-        val optionsList = List.of(
-            new StorageChoice(manager.name() + " (Secure OS storage)", true),
-            new StorageChoice("Configuration file (~/.astrarc)", false)
-        );
-        val options = NEList.parse(optionsList).orElse(null);
-        if (options == null) {
-            return true;
-        }
-
-        val chosen = ctx.console().select("Where would you like to save your credentials?")
-            .options(options)
-            .defaultOption(options.getFirst())
-            .mapper(StorageChoice::label)
-            .fallbackFlag("--keychain")
-            .fix(ctx.originalArgs(), "--keychain")
-            .clearAfterSelection();
-
-        return chosen != null && chosen.useKeychain();
     }
 
     // -----------------------------------------------------------------------------------------
