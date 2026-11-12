@@ -2,34 +2,34 @@ package com.dtsx.astra.cli.unit.commands;
 
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
-import com.dtsx.astra.cli.core.credentials.CredentialStorageFactory;
-import com.dtsx.astra.cli.core.credentials.FileFallbackStorage;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.AuthSwitchOperation;
 import com.dtsx.astra.cli.operations.AuthSwitchOperation.SwitchRequest;
 import com.dtsx.astra.cli.operations.AuthSwitchOperation.SwitchResult;
+import com.dtsx.astra.cli.operations.LoginOperation.LoginCancelled;
+import com.dtsx.astra.cli.operations.LoginOperation.LoginError;
+import com.dtsx.astra.cli.operations.LoginOperation.LoginRequest;
+import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
+import com.dtsx.astra.cli.operations.LoginOperation.LoginSuccess;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
-import com.sun.net.httpserver.HttpServer;
-import lombok.SneakyThrows;
 import lombok.val;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 
+import static com.dtsx.astra.cli.unit.utils.JwtUtilsTest.jwtWithPayload;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Unit tests for AuthSwitchOperation (PKCE-04).
+ * Unit tests for AuthSwitchOperation.
  *
- * Tests operate directly on AuthSwitchOperation — no picocli wiring needed.
+ * The browser login is replaced by a recording stand-in, so nothing here touches the network.
  * A jimfs-backed TestCliContext provides an in-memory config file.
  */
 public class AuthSwitchCmdTest {
@@ -37,304 +37,174 @@ public class AuthSwitchCmdTest {
     @UseTestCtx(fs = "jimfs")
     private TestCliContext ctx;
 
-    // -----------------------------------------------------------------------------------------
-    // Helpers
-    // -----------------------------------------------------------------------------------------
+    private static final String VALID_JWT = jwtWithPayload("{\"sub\":\"user\",\"exp\":4102444800}"); // year 2100
+    private static final String OTHER_VALID_JWT = jwtWithPayload("{\"sub\":\"other\",\"exp\":4102444800}");
+    private static final String EXPIRED_JWT = jwtWithPayload("{\"sub\":\"user\",\"exp\":1}");
+    private static final String NEW_JWT = jwtWithPayload("{\"sub\":\"user\",\"exp\":4102444801}");
 
-    /** A fake Bearer JWT to store as the profile token. */
-    private static final String FAKE_BEARER = Fixtures.Token.unsafeUnwrap();
+    private static final ProfileName DEFAULT = ProfileName.DEFAULT;
+    private static final ProfileName STAGING = ProfileName.mkUnsafe("staging");
 
-    /** A fake AstraCS token to store as the CS token in a profile. */
-    private static final String FAKE_CS_TOKEN = "AstraCS:cs-mock:existing123";
+    /** Stands in for the browser login; records its requests and answers with the given result. */
+    private class FakeLogin implements Function<LoginRequest, LoginResult> {
+        final List<LoginRequest> requests = new ArrayList<>();
+        final LoginResult result;
 
-    /** Userinfo JSON with one org and one role. */
-    private static final String USERINFO_RESP = """
-        {"orgs":[{"id":"org-uuid-1","name":"Acme Corp","roles":[{"id":"role-uuid-1","name":"Database Administrator"}]}]}
-        """;
+        FakeLogin(LoginResult result) {
+            this.result = result;
+        }
 
-    /** Userinfo JSON with two orgs, each with one role. */
-    private static final String USERINFO_RESP_TWO_ORGS = """
-        {"orgs":[
-          {"id":"org-uuid-1","name":"Acme Corp","roles":[{"id":"role-uuid-1","name":"Database Administrator"}]},
-          {"id":"org-uuid-2","name":"Beta Inc","roles":[{"id":"role-uuid-2","name":"Read Only User"}]}
-        ]}
-        """;
+        @Override
+        public LoginResult apply(LoginRequest request) {
+            requests.add(request);
 
-    /** Minted CS token returned by the mock client-token endpoint. */
-    private static final String MINTED_CS_TOKEN = "AstraCS:minted:newtoken456";
+            if (result instanceof LoginSuccess) {
+                // what LoginOperation does on success: replace the profile and make it the default
+                AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx -> {
+                    modCtx.deleteProfile(request.profileName().orElseThrow());
+                    modCtx.createProfile(request.profileName().orElseThrow(), AstraToken.mkUnsafe(NEW_JWT), AstraEnvironment.PROD);
+                    modCtx.setDefault(request.profileName().orElseThrow());
+                });
+            }
+            return result;
+        }
+    }
 
-    /** Client-token response JSON. */
-    private static final String CLIENT_TOKEN_RESP =
-        "{\"token\":\"" + MINTED_CS_TOKEN + "\",\"clientId\":\"minted\",\"orgId\":\"org-uuid-1\"}";
-
-    /**
-     * Creates an AstraConfig backed by the jimfs scratch file (createIfNotExists=true),
-     * then populates a profile with a Bearer JWT and optionally a CS token + org/role meta.
-     */
-    private AstraConfig setupProfileWithCsToken(String profileName,
-                                                String csToken,
-                                                String orgId, String orgName,
-                                                String roleId, String roleName) {
+    private void createProfiles(Object... nameAndTokenPairs) {
         val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
-        val pn = ProfileName.mkUnsafe(profileName);
+
         config.modify(modCtx -> {
-            modCtx.createProfile(pn, AstraToken.mkUnsafe(FAKE_BEARER), AstraEnvironment.PROD);
-            modCtx.setCsToken(pn, AstraToken.mkUnsafe(csToken));
-            modCtx.setOrgRoleMeta(pn, orgId, orgName, roleId, roleName);
+            for (int i = 0; i < nameAndTokenPairs.length; i += 2) {
+                modCtx.createProfile((ProfileName) nameAndTokenPairs[i], AstraToken.mkUnsafe((String) nameAndTokenPairs[i + 1]), AstraEnvironment.PROD);
+            }
         });
-        return AstraConfig.readAstraConfigFile(ctx.get(), null, false);
     }
 
-    /** Creates a profile with a Bearer JWT but no CS token or org/role meta. */
-    private AstraConfig setupProfileWithoutCsToken(String profileName) {
-        val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
-        val pn = ProfileName.mkUnsafe(profileName);
-        config.modify(modCtx ->
-            modCtx.createProfile(pn, AstraToken.mkUnsafe(FAKE_BEARER), AstraEnvironment.PROD)
-        );
-        return AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+    private String tokenOf(ProfileName name) {
+        return AstraConfig.readAstraConfigFile(ctx.get(), null, false)
+            .lookupProfile(name).orElseThrow()
+            .token().unsafeUnwrap();
     }
 
-    /** Executes the operation with the given request. */
-    private SwitchResult runSwitch(SwitchRequest request) {
-        return new AuthSwitchOperation(ctx.get(), request).execute();
+    private SwitchResult runSwitch(Optional<ProfileName> profile, FakeLogin login) {
+        return new AuthSwitchOperation(ctx.get(), new SwitchRequest(Optional.empty(), profile, Optional.empty()), login).execute();
     }
 
-    // -----------------------------------------------------------------------------------------
-    // stored_cs_tokens — readStoredCsTokens round-trip
-    // -----------------------------------------------------------------------------------------
+    @Test
+    void switches_to_a_profile_with_a_valid_token_without_logging_in() {
+        createProfiles(DEFAULT, OTHER_VALID_JWT, STAGING, VALID_JWT);
+        val login = new FakeLogin(new LoginError("must not be called"));
 
-    @Nested
-    class stored_cs_tokens {
+        val result = runSwitch(Optional.of(STAGING), login);
 
-        @Test
-        @SneakyThrows
-        void returns_profiles_with_full_metadata() {
-            // Profile with full meta must appear; profile without meta must be skipped.
-            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
-
-            config.modify(modCtx -> {
-                // Profile 1: full CS token + meta
-                val p1 = ProfileName.mkUnsafe("full-meta");
-                modCtx.createProfile(p1, AstraToken.mkUnsafe(FAKE_BEARER), AstraEnvironment.PROD);
-                modCtx.setCsToken(p1, AstraToken.mkUnsafe(FAKE_CS_TOKEN));
-                modCtx.setOrgRoleMeta(p1, "org-id-1", "Acme Corp", "role-id-1", "Database Administrator");
-
-                // Profile 2: Bearer token only, no CS token or meta
-                val p2 = ProfileName.mkUnsafe("no-cs");
-                modCtx.createProfile(p2, AstraToken.mkUnsafe(FAKE_BEARER), AstraEnvironment.PROD);
-            });
-
-            val fresh = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
-            val stored = fresh.readStoredCsTokens();
-
-            assertThat(stored).hasSize(1);
-            val t = stored.getFirst();
-            assertThat(t.profileName()).isEqualTo(ProfileName.mkUnsafe("full-meta"));
-            assertThat(t.csToken()).isEqualTo(FAKE_CS_TOKEN);
-            assertThat(t.orgId()).isEqualTo("org-id-1");
-            assertThat(t.orgName()).isEqualTo("Acme Corp");
-            assertThat(t.roleId()).isEqualTo("role-id-1");
-            assertThat(t.roleName()).isEqualTo("Database Administrator");
-            assertThat(t.label()).contains("Acme Corp").contains("Database Administrator").contains("full-meta");
-        }
-
-        @Test
-        @SneakyThrows
-        void returns_empty_when_no_profiles_have_metadata() {
-            // Only a bare profile — no CS token at all.
-            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
-            config.modify(modCtx ->
-                modCtx.createProfile(
-                    ProfileName.mkUnsafe("bare"),
-                    AstraToken.mkUnsafe(FAKE_BEARER),
-                    AstraEnvironment.PROD
-                )
-            );
-
-            val fresh = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
-            assertThat(fresh.readStoredCsTokens()).isEmpty();
-        }
+        assertThat(result).isEqualTo(new AuthSwitchOperation.Switched(STAGING, false));
+        assertThat(login.requests).isEmpty();
+        assertThat(tokenOf(DEFAULT)).isEqualTo(VALID_JWT);
+        assertThat(tokenOf(STAGING)).isEqualTo(VALID_JWT);
     }
 
-    // -----------------------------------------------------------------------------------------
-    // mint_new_token — flags-driven path (--org + --role → mint without interactive prompt)
-    // -----------------------------------------------------------------------------------------
+    @Test
+    void tokens_that_are_not_jwts_count_as_valid() {
+        createProfiles(DEFAULT, OTHER_VALID_JWT, STAGING, Fixtures.Token.unsafeUnwrap());
+        val login = new FakeLogin(new LoginError("must not be called"));
 
-    @Nested
-    class mint_new_token {
+        val result = runSwitch(Optional.of(STAGING), login);
 
-        @BeforeEach
-        void useFileStorage() {
-            CredentialStorageFactory.setOverrideForTest(new FileFallbackStorage());
-        }
-
-        @AfterEach
-        void clearStorageOverride() {
-            CredentialStorageFactory.clearOverrideForTest();
-        }
-
-        @Test
-        @SneakyThrows
-        void mints_new_cs_token_when_org_and_role_flags_match() {
-            setupProfileWithoutCsToken("mint-profile");
-
-            val mockServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            mockServer.createContext("/v2/oauth/userinfo", exchange -> {
-                val resp = USERINFO_RESP.strip().getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, resp.length);
-                try (val os = exchange.getResponseBody()) { os.write(resp); }
-            });
-            mockServer.createContext("/v2/oauth/client-token", exchange -> {
-                val resp = CLIENT_TOKEN_RESP.getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, resp.length);
-                try (val os = exchange.getResponseBody()) { os.write(resp); }
-            });
-            mockServer.start();
-            int mockPort = mockServer.getAddress().getPort();
-
-            try {
-                val loginBaseUrl = "http://localhost:" + mockPort + "/v1/login";
-                val result = runSwitch(new SwitchRequest(
-                    Optional.of(loginBaseUrl),
-                    Optional.of(ProfileName.mkUnsafe("mint-profile")),
-                    Optional.of("Acme Corp"),
-                    Optional.of("Database Administrator")
-                ));
-
-                assertThat(result).isInstanceOf(AuthSwitchOperation.SwitchSuccess.class);
-                val success = (AuthSwitchOperation.SwitchSuccess) result;
-                assertThat(success.orgName()).isEqualTo("Acme Corp");
-                assertThat(success.roleName()).isEqualTo("Database Administrator");
-
-                // Verify config was updated
-                val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
-                val section = config.lookupSection("mint-profile");
-                assertThat(section).isPresent();
-                assertThat(section.get().lookupKey("ASTRA_CS_TOKEN"))
-                    .isPresent()
-                    .hasValue(MINTED_CS_TOKEN);
-                assertThat(section.get().lookupKey("ASTRA_CS_ORG_NAME"))
-                    .isPresent()
-                    .hasValue("Acme Corp");
-                assertThat(section.get().lookupKey("ASTRA_CS_ROLE_NAME"))
-                    .isPresent()
-                    .hasValue("Database Administrator");
-            } finally {
-                mockServer.stop(0);
-            }
-        }
-
-        @Test
-        @SneakyThrows
-        void returns_error_when_userinfo_returns_401() {
-            setupProfileWithoutCsToken("expired-profile");
-
-            val mockServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            mockServer.createContext("/v2/oauth/userinfo", exchange -> {
-                exchange.sendResponseHeaders(401, 0);
-                exchange.getResponseBody().close();
-            });
-            mockServer.start();
-            int mockPort = mockServer.getAddress().getPort();
-
-            try {
-                val result = runSwitch(new SwitchRequest(
-                    Optional.of("http://localhost:" + mockPort + "/v1/login"),
-                    Optional.of(ProfileName.mkUnsafe("expired-profile")),
-                    Optional.of("Acme Corp"),
-                    Optional.of("Database Administrator")
-                ));
-
-                assertThat(result).isInstanceOf(AuthSwitchOperation.SwitchError.class);
-                val error = (AuthSwitchOperation.SwitchError) result;
-                assertThat(error.message()).containsIgnoringCase("expired")
-                    .containsIgnoringCase("login");
-            } finally {
-                mockServer.stop(0);
-            }
-        }
-
-        @Test
-        @SneakyThrows
-        void returns_error_when_profile_does_not_exist() {
-            // Ensure config file exists (createIfNotExists=true) but no profile named "ghost"
-            AstraConfig.readAstraConfigFile(ctx.get(), null, true);
-
-            val result = runSwitch(new SwitchRequest(
-                Optional.of("http://localhost:9/v1/login"), // unreachable — should not be called
-                Optional.of(ProfileName.mkUnsafe("ghost-profile")),
-                Optional.of("Acme Corp"),
-                Optional.of("Database Administrator")
-            ));
-
-            assertThat(result).isInstanceOf(AuthSwitchOperation.SwitchError.class);
-            val error = (AuthSwitchOperation.SwitchError) result;
-            assertThat(error.message()).containsIgnoringCase("ghost-profile")
-                .containsIgnoringCase("exist");
-        }
+        assertThat(result).isEqualTo(new AuthSwitchOperation.Switched(STAGING, false));
+        assertThat(login.requests).isEmpty();
+        assertThat(tokenOf(DEFAULT)).isEqualTo(Fixtures.Token.unsafeUnwrap());
     }
 
-    // -----------------------------------------------------------------------------------------
-    // copy_existing_token — copy path via stored token
-    // -----------------------------------------------------------------------------------------
+    @Test
+    void defaults_to_the_default_profile_and_leaves_it_alone_when_valid() {
+        createProfiles(DEFAULT, VALID_JWT);
+        val login = new FakeLogin(new LoginError("must not be called"));
 
-    @Nested
-    class copy_existing_token {
+        val result = runSwitch(Optional.empty(), login);
 
-        @BeforeEach
-        void useFileStorage() {
-            CredentialStorageFactory.setOverrideForTest(new FileFallbackStorage());
-        }
+        assertThat(result).isEqualTo(new AuthSwitchOperation.Switched(DEFAULT, false));
+        assertThat(login.requests).isEmpty();
+        assertThat(tokenOf(DEFAULT)).isEqualTo(VALID_JWT);
+    }
 
-        @AfterEach
-        void clearStorageOverride() {
-            CredentialStorageFactory.clearOverrideForTest();
-        }
+    @Test
+    void runs_the_browser_login_for_the_profile_when_its_token_has_expired() {
+        createProfiles(DEFAULT, OTHER_VALID_JWT, STAGING, EXPIRED_JWT);
+        val login = new FakeLogin(new LoginSuccess(STAGING, true));
+        val db = "https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com";
 
-        @Test
-        @SneakyThrows
-        void copy_token_and_meta_written_to_config() {
-            // Set up a source profile with a fully populated CS token + meta.
-            // Then call copyExistingToken indirectly: set up TWO profiles, both with meta,
-            // and use --org/--role flags pointing at the org/role in the SECOND profile's stored data.
-            // The flags route to mintNewToken — so we can't test copyExistingToken via flags.
-            //
-            // Instead, verify the copy primitives directly: write a profile with meta, then
-            // overwrite the CS token via a second modify, and confirm both keys survive.
-            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
-            val pn = ProfileName.mkUnsafe("copy-src");
-            config.modify(modCtx -> {
-                modCtx.createProfile(pn, AstraToken.mkUnsafe(FAKE_BEARER), AstraEnvironment.PROD);
-                modCtx.setCsToken(pn, AstraToken.mkUnsafe(FAKE_CS_TOKEN));
-                modCtx.setOrgRoleMeta(pn, "org-uuid-1", "Acme Corp", "role-uuid-1", "Database Administrator");
-            });
+        val result = new AuthSwitchOperation(
+            ctx.get(),
+            new SwitchRequest(Optional.of("http://localhost:1/v1/login"), Optional.of(STAGING), Optional.of(db)),
+            login
+        ).execute();
 
-            val fresh = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
-            val stored = fresh.readStoredCsTokens();
-            assertThat(stored).hasSize(1);
+        assertThat(result).isEqualTo(new AuthSwitchOperation.Switched(STAGING, true));
+        assertThat(login.requests).containsExactly(new LoginRequest(
+            Optional.of("http://localhost:1/v1/login"), Optional.of(STAGING), true, Optional.empty(), Optional.of(db)
+        ));
+        assertThat(tokenOf(STAGING)).isEqualTo(NEW_JWT);
+        assertThat(tokenOf(DEFAULT)).isEqualTo(NEW_JWT);
+        assertThat(ctx.rawOutput()).anySatisfy(line ->
+            assertThat(line.unwrap()).contains("staging").contains("expired").contains("browser"));
+    }
 
-            val src = stored.getFirst();
-            assertThat(src.csToken()).isEqualTo(FAKE_CS_TOKEN);
-            assertThat(src.orgName()).isEqualTo("Acme Corp");
-            assertThat(src.roleName()).isEqualTo("Database Administrator");
+    @Test
+    void runs_the_browser_login_for_an_expired_default_profile() {
+        createProfiles(DEFAULT, EXPIRED_JWT);
+        val login = new FakeLogin(new LoginSuccess(DEFAULT, true));
 
-            // Now simulate what copyExistingToken does: write the same values into a target profile.
-            val target = ProfileName.mkUnsafe("copy-target");
-            fresh.modify(modCtx -> {
-                modCtx.createProfile(target, AstraToken.mkUnsafe(FAKE_BEARER), AstraEnvironment.PROD);
-                modCtx.setCsToken(target, AstraToken.mkUnsafe(src.csToken()));
-                modCtx.setOrgRoleMeta(target, src.orgId(), src.orgName(), src.roleId(), src.roleName());
-            });
+        val result = runSwitch(Optional.empty(), login);
 
-            val afterCopy = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
-            val section = afterCopy.lookupSection("copy-target");
-            assertThat(section).isPresent();
-            assertThat(section.get().lookupKey("ASTRA_CS_TOKEN")).hasValue(FAKE_CS_TOKEN);
-            assertThat(section.get().lookupKey("ASTRA_CS_ORG_NAME")).hasValue("Acme Corp");
-            assertThat(section.get().lookupKey("ASTRA_CS_ROLE_NAME")).hasValue("Database Administrator");
-        }
+        assertThat(result).isEqualTo(new AuthSwitchOperation.Switched(DEFAULT, true));
+        assertThat(login.requests).hasSize(1);
+        assertThat(login.requests.getFirst().profileName()).contains(DEFAULT);
+        assertThat(tokenOf(DEFAULT)).isEqualTo(NEW_JWT);
+    }
+
+    @Test
+    void reports_a_cancelled_login_and_keeps_the_profiles_unchanged() {
+        createProfiles(DEFAULT, OTHER_VALID_JWT, STAGING, EXPIRED_JWT);
+        val login = new FakeLogin(new LoginCancelled());
+
+        val result = runSwitch(Optional.of(STAGING), login);
+
+        assertThat(result).isEqualTo(new AuthSwitchOperation.LoginCancelled(STAGING));
+        assertThat(tokenOf(STAGING)).isEqualTo(EXPIRED_JWT);
+        assertThat(tokenOf(DEFAULT)).isEqualTo(OTHER_VALID_JWT);
+    }
+
+    @Test
+    void reports_a_failed_login_with_its_message() {
+        createProfiles(STAGING, EXPIRED_JWT);
+        val login = new FakeLogin(new LoginError("Token exchange failed: HTTP 400"));
+
+        val result = runSwitch(Optional.of(STAGING), login);
+
+        assertThat(result).isEqualTo(new AuthSwitchOperation.LoginFailed(STAGING, "Token exchange failed: HTTP 400"));
+        assertThat(tokenOf(STAGING)).isEqualTo(EXPIRED_JWT);
+    }
+
+    @Test
+    void reports_an_unknown_profile_without_logging_in() {
+        createProfiles(DEFAULT, VALID_JWT);
+        val login = new FakeLogin(new LoginError("must not be called"));
+
+        val result = runSwitch(Optional.of(ProfileName.mkUnsafe("ghost")), login);
+
+        assertThat(result).isEqualTo(new AuthSwitchOperation.ProfileNotFound(ProfileName.mkUnsafe("ghost")));
+        assertThat(login.requests).isEmpty();
+        assertThat(tokenOf(DEFAULT)).isEqualTo(VALID_JWT);
+    }
+
+    @Test
+    void reports_a_missing_default_profile_without_logging_in() {
+        createProfiles(STAGING, VALID_JWT);
+        val login = new FakeLogin(new LoginError("must not be called"));
+
+        val result = runSwitch(Optional.empty(), login);
+
+        assertThat(result).isEqualTo(new AuthSwitchOperation.ProfileNotFound(DEFAULT));
+        assertThat(login.requests).isEmpty();
     }
 }
