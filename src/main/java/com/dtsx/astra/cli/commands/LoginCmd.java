@@ -63,6 +63,18 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
     public Optional<String> $database = Optional.empty();
 
     @Option(
+        names = { "--keychain", "--keyring" },
+        description = "Store the session token in the OS keychain without prompting."
+    )
+    public boolean $keychain = false;
+
+    @Option(
+        names = { "--no-keychain", "--no-keyring" },
+        description = "Store the session token in the configuration file (~/.astrarc) instead of the OS keychain."
+    )
+    public boolean $noKeychain = false;
+
+    @Option(
         names = { "--resource" },
         description = "RFC 8707 resource indicator sent in the authorize and token requests. Overrides --database. No resource is sent when neither is given.",
         paramLabel = "URL",
@@ -89,7 +101,13 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Override
     protected Operation<LoginResult> mkOperation() {
-        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database));
+        Optional<Boolean> useKeychain = Optional.empty();
+        if ($keychain) {
+            useKeychain = Optional.of(true);
+        } else if ($noKeychain) {
+            useKeychain = Optional.of(false);
+        }
+        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database, useKeychain));
     }
 
     private OutputHuman handleSuccess(LoginOperation.LoginSuccess s) {

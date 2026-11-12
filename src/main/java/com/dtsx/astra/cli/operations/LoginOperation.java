@@ -3,11 +3,13 @@ package com.dtsx.astra.cli.operations;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
+import com.dtsx.astra.cli.core.credentials.CredentialStorageFactory;
+import com.dtsx.astra.cli.core.credentials.FileFallbackStorage;
+import com.dtsx.astra.cli.core.datatypes.NEList;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
 import com.dtsx.astra.cli.utils.McpResourceUrl;
 import com.dtsx.astra.cli.utils.ShellUtils;
-import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +31,7 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -76,18 +79,24 @@ public class LoginOperation implements Operation<LoginResult> {
     private final CliContext ctx;
     private final LoginRequest request;
 
-    /** {@code resource} overrides the one derived from the {@code database} endpoint; with neither, no resource is sent. */
+    /**
+     * {@code resource} overrides the one derived from the {@code database} endpoint; with neither, no resource is sent.
+     * {@code useKeychain} empty means ask (or keep the keychain when not on a TTY).
+     */
     public record LoginRequest(
         Optional<String> loginBaseUrl,
         Optional<ProfileName> profileName,
         boolean setAsDefault,
         Optional<String> resource,
-        Optional<String> database
+        Optional<String> database,
+        Optional<Boolean> useKeychain
     ) {
         public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault) {
-            this(loginBaseUrl, profileName, setAsDefault, Optional.empty(), Optional.empty());
+            this(loginBaseUrl, profileName, setAsDefault, Optional.empty(), Optional.empty(), Optional.empty());
         }
     }
+
+    public record StorageChoice(String label, boolean useKeychain) {}
 
     public sealed interface LoginResult {}
     public record LoginSuccess(ProfileName profileName, boolean isDefault) implements LoginResult {}
@@ -106,6 +115,13 @@ public class LoginOperation implements Operation<LoginResult> {
             resource = request.resource().or(() -> request.database().map(McpResourceUrl::fromDatabaseEndpoint));
         } catch (IllegalArgumentException e) {
             return new LoginError(e.getMessage());
+        }
+
+        val profileName = request.profileName().orElse(ProfileName.mkUnsafe("default"));
+        val existing = AstraConfig.readAstraConfigFile(ctx, null, true).lookupProfile(profileName);
+        if (existing.isPresent() && !existing.get().isSessionToken()) {
+            return new LoginError("Profile '" + profileName.unwrap() + "' holds an AstraCS token (ASTRA_DB_APPLICATION_TOKEN), which login does not overwrite. "
+                + "Use --name <other-profile> to log in under a different profile name.");
         }
 
         int port;
@@ -215,12 +231,12 @@ public class LoginOperation implements Operation<LoginResult> {
             return new LoginError(exchange.error());
         }
         val token = AstraToken.mkUnsafe(exchange.accessToken());
-        val profileName = request.profileName().orElse(ProfileName.mkUnsafe("default"));
+        val useKeychain = promptStorageChoice();
 
         val config = AstraConfig.readAstraConfigFile(ctx, null, true);
         config.modify(modCtx -> {
             modCtx.deleteProfile(profileName);
-            modCtx.createProfile(profileName, token, AstraEnvironment.PROD);
+            modCtx.createSessionProfile(profileName, token, useKeychain);
             if (request.setAsDefault()) {
                 modCtx.setDefault(profileName);
             }
@@ -316,6 +332,42 @@ public class LoginOperation implements Operation<LoginResult> {
         } catch (IOException | IllegalArgumentException e) {
             return ExchangeOutcome.failure("Token exchange failed: " + e.getMessage());
         }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Credential Storage Selection
+    // -----------------------------------------------------------------------------------------
+
+    private boolean promptStorageChoice() {
+        val manager = CredentialStorageFactory.get();
+        if (manager instanceof FileFallbackStorage) {
+            return false;
+        }
+        if (request.useKeychain().isPresent()) {
+            return request.useKeychain().get();
+        }
+        if (ctx.isNotTty()) {
+            return true;
+        }
+
+        val optionsList = List.of(
+            new StorageChoice(manager.name() + " (Secure OS storage)", true),
+            new StorageChoice("Configuration file (~/.astrarc)", false)
+        );
+        val options = NEList.parse(optionsList).orElse(null);
+        if (options == null) {
+            return true;
+        }
+
+        val chosen = ctx.console().select("Where would you like to save your credentials?")
+            .options(options)
+            .defaultOption(options.getFirst())
+            .mapper(StorageChoice::label)
+            .fallbackFlag("--keychain")
+            .fix(ctx.originalArgs(), "--keychain")
+            .clearAfterSelection();
+
+        return chosen != null && chosen.useKeychain();
     }
 
     // -----------------------------------------------------------------------------------------

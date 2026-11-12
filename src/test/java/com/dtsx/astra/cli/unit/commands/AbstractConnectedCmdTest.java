@@ -163,7 +163,7 @@ public class AbstractConnectedCmdTest {
         private void writeDefaultProfile(String token) {
             val cfgPath = AstraConfig.resolveDefaultAstraConfigFile(ctx.get());
             Files.createDirectories(cfgPath.getParent());
-            Files.writeString(cfgPath, "[default]\nASTRA_DB_APPLICATION_TOKEN=" + token + "\n");
+            Files.writeString(cfgPath, "[default]\nASTRA_SESSION_TOKEN=" + token + "\n");
         }
 
         @Example
@@ -183,7 +183,7 @@ public class AbstractConnectedCmdTest {
         public void expired_login_jwt_on_a_named_profile_hints_at_login_without_changing_the_default() {
             val cfgPath = AstraConfig.resolveDefaultAstraConfigFile(ctx.get());
             Files.createDirectories(cfgPath.getParent());
-            Files.writeString(cfgPath, "[work]\nASTRA_DB_APPLICATION_TOKEN=" + EXPIRED_JWT + "\n");
+            Files.writeString(cfgPath, "[work]\nASTRA_SESSION_TOKEN=" + EXPIRED_JWT + "\n");
 
             val cmd = mkCmdWithOpts(mkOpts(o -> o.$config = new ConfigSpec(Optional.empty(), Optional.of(ProfileName.mkUnsafe("work")))));
 
@@ -197,6 +197,16 @@ public class AbstractConnectedCmdTest {
             writeDefaultProfile(VALID_JWT);
 
             assertThat(mkCmdWithOpts(new ConnectionOptions()).profile().token().unsafeUnwrap()).isEqualTo(VALID_JWT);
+        }
+
+        @Example
+        @SneakyThrows
+        public void astracs_profile_is_not_checked_for_expiry() {
+            val cfgPath = AstraConfig.resolveDefaultAstraConfigFile(ctx.get());
+            Files.createDirectories(cfgPath.getParent());
+            Files.writeString(cfgPath, "[default]\nASTRA_DB_APPLICATION_TOKEN=" + EXPIRED_JWT + "\n");
+
+            assertThat(mkCmdWithOpts(new ConnectionOptions()).profile().isSessionToken()).isFalse();
         }
     }
 

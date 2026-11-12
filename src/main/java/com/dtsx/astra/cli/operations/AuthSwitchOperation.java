@@ -16,8 +16,8 @@ import java.util.function.Function;
  * Makes a profile the active (default) one.
  *
  * <ul>
- *   <li>If the target profile's stored token has not expired, it is made the default profile without
- *       any network call or browser.</li>
+ *   <li>If the target profile's stored token has not expired (or is an AstraCS token, which has no expiry), it is made
+ *       the default profile without any network call or browser.</li>
  *   <li>Otherwise the browser login ({@link LoginOperation}) runs for that profile, so the organization
  *       and role are chosen in the browser, and the new profile becomes the default.</li>
  * </ul>
@@ -63,7 +63,7 @@ public class AuthSwitchOperation implements Operation<AuthSwitchOperation.Switch
         }
 
         // Client-side check only; the server stays the authority on whether the token is valid.
-        if (!JwtUtils.isExpired(profile.get().token().unsafeUnwrap(), Instant.now())) {
+        if (!profile.get().isSessionToken() || !JwtUtils.isExpired(profile.get().token().unsafeUnwrap(), Instant.now())) {
             if (!target.isDefault()) {
                 config.modify(modCtx -> modCtx.setDefault(target));
             }
@@ -72,7 +72,7 @@ public class AuthSwitchOperation implements Operation<AuthSwitchOperation.Switch
 
         ctx.console().println("Token for profile '" + target.unwrap() + "' has expired; opening browser to log in.");
 
-        return switch (login.apply(new LoginRequest(request.loginBaseUrl(), Optional.of(target), true, Optional.empty(), request.database()))) {
+        return switch (login.apply(new LoginRequest(request.loginBaseUrl(), Optional.of(target), true, Optional.empty(), request.database(), Optional.empty()))) {
             case LoginOperation.LoginSuccess _ -> new Switched(target, true);
             case LoginOperation.LoginCancelled _ -> new LoginCancelled(target);
             case LoginOperation.LoginError e -> new LoginFailed(target, e.message());

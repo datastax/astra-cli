@@ -218,7 +218,7 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
 
     // Client-side convenience only, the server still validates. Login tokens are not refreshed, so an expired one means logging in again.
     private void failIfLoginExpired(Profile profile, ProfileName profileName) {
-        if (!JwtUtils.isExpired(profile.token().unsafeUnwrap(), Instant.now())) {
+        if (!profile.isSessionToken() || !JwtUtils.isExpired(profile.token().unsafeUnwrap(), Instant.now())) {
             return;
         }
 
