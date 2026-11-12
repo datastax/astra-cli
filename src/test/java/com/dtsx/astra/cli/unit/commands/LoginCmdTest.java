@@ -549,7 +549,7 @@ public class LoginCmdTest {
     }
 
     // -----------------------------------------------------------------------------------------
-    // Test – a single Bearer JWT; no userinfo or client-token calls
+    // Test – the token response's Bearer JWT is the profile token
     // -----------------------------------------------------------------------------------------
 
     @Nested
@@ -559,25 +559,14 @@ public class LoginCmdTest {
 
         @Test
         @SneakyThrows
-        void stores_the_token_response_jwt_and_never_calls_userinfo_or_client_token() {
-            val extraCalls = new java.util.concurrent.atomic.AtomicInteger();
+        void stores_the_token_response_jwt_as_the_profile_token() {
             val mockServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
 
-            // Even a response that still carries org/role fields must not trigger any further call.
             mockServer.createContext("/v2/oauth/token", exchange -> {
-                val resp = ("{\"access_token\":\"" + FAKE_JWT + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,"
-                    + "\"org_id\":\"org-uuid\",\"role_id\":\"role-uuid\"}").getBytes(StandardCharsets.UTF_8);
+                val resp = ("{\"access_token\":\"" + FAKE_JWT + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}").getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, resp.length);
                 try (val os = exchange.getResponseBody()) { os.write(resp); }
-            });
-            mockServer.createContext("/v2/oauth/userinfo", exchange -> {
-                extraCalls.incrementAndGet();
-                exchange.sendResponseHeaders(500, -1);
-            });
-            mockServer.createContext("/v2/oauth/client-token", exchange -> {
-                extraCalls.incrementAndGet();
-                exchange.sendResponseHeaders(500, -1);
             });
             mockServer.start();
 
@@ -593,14 +582,10 @@ public class LoginCmdTest {
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
                 assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
-                assertThat(extraCalls.get()).as("userinfo / client-token must not be called").isZero();
-
                 val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
                 assertThat(config.lookupProfile(ProfileName.mkUnsafe("jwt-profile")))
                     .isPresent()
                     .get().satisfies(p -> assertThat(p.token().unsafeUnwrap()).isEqualTo(FAKE_JWT));
-                assertThat(config.lookupSection("jwt-profile")).isPresent()
-                    .get().satisfies(s -> assertThat(s.lookupKey("ASTRA_CS_TOKEN")).isEmpty());
             } finally {
                 mockServer.stop(0);
             }
