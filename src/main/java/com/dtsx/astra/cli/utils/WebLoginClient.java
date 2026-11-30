@@ -1,0 +1,158 @@
+package com.dtsx.astra.cli.utils;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import com.dtsx.astra.cli.core.exceptions.AstraCliException;
+import static com.dtsx.astra.cli.core.output.ExitCode.IO_ISSUE;
+import com.fasterxml.jackson.databind.JsonNode;
+
+import lombok.extern.slf4j.Slf4j;
+import lombok.val;
+
+/**
+ * HTTP client for OAuth token exchange, refresh, and revocation endpoints.
+ */
+@Slf4j
+public class WebLoginClient {
+
+    /** Result of the token call ({@code authorization_code} grant). {@code refreshToken} is null if the server sent none. */
+    public record AccessToken(String token, long expiresIn, String refreshToken) {
+        @Override
+        public String toString() {
+            return "AccessToken[expiresIn=" + expiresIn + "]"; // never print the tokens
+        }
+    }
+
+    private final String tokenUrl;
+    private final String revokeUrl;
+    private final HttpClient client;
+
+    public WebLoginClient(String baseUrl) {
+        val base = baseUrl.replaceAll("/+$", "");
+        this.tokenUrl = base + "/v2/oauth/token";
+        this.revokeUrl = base + "/v2/oauth/revoke";
+        this.client = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(Duration.ofSeconds(20))
+            .build();
+    }
+
+    /**
+     * Exchanges the authorization code and PKCE verifier for an access token.
+     *
+     * @param code         authorization code from the loopback redirect
+     * @param codeVerifier raw PKCE verifier generated at login start
+     * @param clientId     OAuth client ID
+     * @param redirectUri  loopback redirect URI
+     * @return access token, expiry lifetime in seconds, and refresh token if issued
+     */
+    public AccessToken exchangeCodeForToken(String code, String codeVerifier, String clientId, String redirectUri) {
+        val body = Map.of(
+            "grant_type", "authorization_code",
+            "code", code,
+            "code_verifier", codeVerifier,
+            "client_id", clientId,
+            "redirect_uri", redirectUri
+        );
+
+        return toAccessToken(postForm(body));
+    }
+
+    /**
+     * Exchanges a refresh token for a new access token and rotated refresh token.
+     */
+    public AccessToken refresh(String refreshToken, String clientId) {
+        return toAccessToken(postForm(Map.of(
+            "grant_type", "refresh_token",
+            "refresh_token", refreshToken,
+            "client_id", clientId
+        )));
+    }
+
+    private static AccessToken toAccessToken(JsonNode json) {
+        val token = text(json, "access_token");
+        if (token == null) {
+            throw fail("The server did not return an access token.");
+        }
+        return new AccessToken(token, json.path("expires_in").asLong(0), text(json, "refresh_token"));
+    }
+
+    /**
+     * Revokes a login on the server
+     */
+    public void revoke(String token, String clientId) {
+        val response = send(revokeUrl, Map.of("token", token, "client_id", clientId));
+
+        if (response.statusCode() != 200) {
+            throw fail("The login server could not revoke the login (HTTP " + response.statusCode() + ").");
+        }
+    }
+
+    private JsonNode postForm(Map<String, String> form) {
+        val response = send(tokenUrl, form);
+
+        JsonNode json;
+        try {
+            json = JsonUtils.readTree(response.body());
+        } catch (Exception e) {
+            log.debug("WebLoginClient: failed to parse response body (HTTP {})", response.statusCode());
+            throw fail("The login server returned an unreadable response (HTTP " + response.statusCode() + ").");
+        }
+
+        if (response.statusCode() != 200) {
+            val error = text(json, "error");
+            val description = text(json, "error_description");
+            log.debug("WebLoginClient: token request failed — error={} description={}", error, description);
+            throw fail("Login failed" + (error != null ? ": " + error : "") + (description != null ? " (" + description + ")" : "") + ".");
+        }
+        return json;
+    }
+
+    private HttpResponse<String> send(String url, Map<String, String> form) {
+        val encoded = form.entrySet().stream()
+            .map(e -> URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8) + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
+            .collect(Collectors.joining("&"));
+
+        log.debug("WebLoginClient: POST {} grant_type={}", url, form.getOrDefault("grant_type", "n/a"));
+
+        val request = HttpRequest.newBuilder()
+            .uri(URI.create(url))
+            .timeout(Duration.ofSeconds(20))
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .header("Accept", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(encoded))
+            .build();
+
+        HttpResponse<String> response;
+        try {
+            response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw fail("The login was interrupted.");
+        } catch (IOException e) {
+            log.debug("WebLoginClient: network error reaching {}: {}", url, e.getMessage());
+            throw fail("Could not reach the login server.");
+        }
+
+        log.debug("WebLoginClient: response HTTP {}", response.statusCode());
+        return response;
+    }
+
+    private static String text(JsonNode node, String field) {
+        val value = node.path(field);
+        return (value.isTextual() && !value.asText().isBlank()) ? value.asText() : null;
+    }
+
+    private static AstraCliException fail(String message) {
+        return new AstraCliException(IO_ISSUE, "@|bold,red Error: " + message + "|@");
+    }
+}
