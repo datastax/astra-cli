@@ -916,6 +916,49 @@ public class LoginCmdTest {
 
         @Test
         @SneakyThrows
+        void stores_refresh_token_and_expiry_in_keychain() {
+            val keychain = new InMemoryCredentialStorage();
+            CredentialStorageFactory.setOverrideForTest(keychain);
+
+            val mockServer = newMockAuthServer();
+            mockServer.createContext("/v2/oauth/token", exchange -> {
+                val resp = ("{\"access_token\":\"" + JWT + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"refresh-token-xyz\"}").getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, resp.length);
+                try (val os = exchange.getResponseBody()) { os.write(resp); }
+            });
+            mockServer.start();
+
+            try {
+                val future = startOperation(new LoginRequest(
+                    Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of(ProfileName.mkUnsafe("web-login-profile")),
+                    false,
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.of(true)
+                ));
+
+                val authorizeUrl = waitForAuthorizeUrl();
+                assertThat(authorizeUrl).isNotNull();
+                sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
+
+                val result = future.get(10, TimeUnit.SECONDS);
+                assertThat(result).isInstanceOf(LoginOperation.LoginSuccess.class);
+
+                val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+                val webLogin = config.lookupWebLogin(ProfileName.mkUnsafe("web-login-profile"));
+                assertThat(webLogin).isPresent();
+                assertThat(webLogin.get().refreshToken()).isEqualTo("refresh-token-xyz");
+                assertThat(keychain.retrieve(CredentialStorageFactory.SERVICE_NAME, "web-login-profile.ASTRA_SESSION_TOKEN")).isEqualTo(JWT);
+                assertThat(keychain.retrieve(CredentialStorageFactory.SERVICE_NAME, "web-login-profile.ASTRA_REFRESH_TOKEN")).isEqualTo("refresh-token-xyz");
+            } finally {
+                mockServer.stop(0);
+            }
+        }
+
+        @Test
+        @SneakyThrows
         void refreshes_an_existing_session_profile_in_place() {
             AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
                 modCtx.createSessionProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), false)

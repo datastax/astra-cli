@@ -29,6 +29,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
@@ -263,13 +264,27 @@ public class LoginOperation implements Operation<LoginResult> {
 
         val env = resource.map(McpResourceUrl::environmentOf).orElse(AstraEnvironment.PROD);
         val config = AstraConfig.readAstraConfigFile(ctx, null, true);
-        config.modify(modCtx -> {
-            modCtx.deleteProfile(profileName);
-            modCtx.createSessionProfile(profileName, token, useKeychain, env);
-            if (request.setAsDefault()) {
-                modCtx.setDefault(profileName);
+        val expiresAt = exchange.expiresIn() != null ? Instant.now().plusSeconds(exchange.expiresIn()) : null;
+
+        try {
+            config.modify(modCtx -> {
+                modCtx.deleteProfile(profileName);
+                modCtx.createSessionProfile(profileName, token, exchange.refreshToken(), expiresAt, useKeychain, env);
+                if (request.setAsDefault()) {
+                    modCtx.setDefault(profileName);
+                }
+            });
+        } catch (Exception e) {
+            val tokenToRevoke = exchange.refreshToken() != null ? exchange.refreshToken() : exchange.accessToken();
+            if (tokenToRevoke != null) {
+                try {
+                    new com.dtsx.astra.cli.utils.WebLoginClient(sessionBase).revoke(tokenToRevoke, CLIENT_ID);
+                } catch (Exception revokeEx) {
+                    ctx.log().debug("Failed to revoke token after local profile save failure: ", revokeEx.getMessage());
+                }
             }
-        });
+            throw e;
+        }
 
         return new LoginSuccess(profileName, request.setAsDefault());
     }
@@ -378,9 +393,9 @@ public class LoginOperation implements Operation<LoginResult> {
     // -----------------------------------------------------------------------------------------
 
     /** Exactly one of {@code accessToken} / {@code error} is non-null. */
-    private record ExchangeOutcome(String accessToken, String error) {
-        static ExchangeOutcome ok(String accessToken) { return new ExchangeOutcome(accessToken, null); }
-        static ExchangeOutcome failure(String error) { return new ExchangeOutcome(null, error); }
+    private record ExchangeOutcome(String accessToken, String refreshToken, Long expiresIn, String error) {
+        static ExchangeOutcome ok(String accessToken, String refreshToken, Long expiresIn) { return new ExchangeOutcome(accessToken, refreshToken, expiresIn, null); }
+        static ExchangeOutcome failure(String error) { return new ExchangeOutcome(null, null, null, error); }
     }
 
     private ExchangeOutcome doExchange(String tokenEndpoint, String code, String codeVerifier, String redirectUri, Optional<String> resource) {
@@ -424,7 +439,14 @@ public class LoginOperation implements Operation<LoginResult> {
                 return ExchangeOutcome.failure("Token exchange succeeded but the response had no access_token.");
             }
 
-            return ExchangeOutcome.ok(accessToken);
+            val refreshToken = body.hasNonNull("refresh_token") && !body.path("refresh_token").asText().isBlank()
+                ? body.path("refresh_token").asText()
+                : null;
+            val expiresIn = body.hasNonNull("expires_in") && body.path("expires_in").isNumber()
+                ? body.path("expires_in").asLong()
+                : null;
+
+            return ExchangeOutcome.ok(accessToken, refreshToken, expiresIn);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return ExchangeOutcome.failure("Token exchange was interrupted.");

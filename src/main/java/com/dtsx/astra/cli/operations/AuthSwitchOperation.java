@@ -3,6 +3,8 @@ package com.dtsx.astra.cli.operations;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
+import com.dtsx.astra.cli.core.config.WebLoginRefresher;
+import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginRequest;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
 import com.dtsx.astra.cli.utils.JwtUtils;
@@ -62,8 +64,16 @@ public class AuthSwitchOperation implements Operation<AuthSwitchOperation.Switch
             return new ProfileNotFound(target);
         }
 
+        try {
+            WebLoginRefresher.forContext(ctx).refreshIfNeeded(config, target);
+        } catch (AstraCliException ignored) {
+            // refresh failed; fall back to browser login below if expired
+        }
+
+        val currentProfile = config.lookupProfile(target).orElse(profile.get());
+
         // Client-side check only; the server stays the authority on whether the token is valid.
-        if (!profile.get().isSessionToken() || !JwtUtils.isExpired(profile.get().token().unsafeUnwrap(), Instant.now())) {
+        if (!currentProfile.isSessionToken() || !JwtUtils.isExpired(currentProfile.token().unsafeUnwrap(), Instant.now())) {
             if (!target.isDefault()) {
                 config.modify(modCtx -> modCtx.setDefault(target));
             }

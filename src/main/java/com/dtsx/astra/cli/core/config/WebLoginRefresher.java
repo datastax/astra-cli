@@ -112,7 +112,7 @@ public class WebLoginRefresher {
         return new AstraCliException(INVALID_TOKEN, """
           @|bold,red Error: Your login for profile '%s' has expired and could not be renewed.|@
         """.formatted(profileName.unwrap()), List.of(
-            new Hint("Log in again", "${cli.name} setup --web")
+            new Hint("Log in again:", "${cli.name} login" + (profileName.isDefault() ? "" : " --name " + profileName.unwrap() + " --no-default"))
         ));
     }
 }

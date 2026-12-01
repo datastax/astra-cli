@@ -7,6 +7,7 @@ import com.dtsx.astra.cli.commands.AbstractConnectedCmd.ProfileSource.FromArgs;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
+import com.dtsx.astra.cli.core.config.WebLoginRefresher;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.core.output.Hint;
@@ -211,12 +212,15 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
             }
         }
 
-        failIfLoginExpired(profile.get(), targetProfileName);
+        WebLoginRefresher.forContext(ctx).refreshIfNeeded(config, targetProfileName);
 
-        return profile.get();
+        val currentProfile = config.lookupProfile(targetProfileName).orElseThrow();
+        failIfLoginExpired(currentProfile, targetProfileName);
+
+        return currentProfile;
     }
 
-    // Client-side convenience only, the server still validates. Login tokens are not refreshed, so an expired one means logging in again.
+    // Client-side convenience only, the server still validates.
     private void failIfLoginExpired(Profile profile, ProfileName profileName) {
         if (!profile.isSessionToken() || !JwtUtils.isExpired(profile.token().unsafeUnwrap(), Instant.now())) {
             return;
