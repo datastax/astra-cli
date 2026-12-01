@@ -3,6 +3,7 @@ package com.dtsx.astra.cli.core.config;
 import com.dtsx.astra.cli.commands.AbstractConnectedCmd.ProfileSource;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.completions.ProfileLinkedCompletionsCache;
+import com.dtsx.astra.cli.core.credentials.CredentialStorageFactory;
 import com.dtsx.astra.cli.core.datatypes.Either;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
@@ -36,8 +37,11 @@ import static com.dtsx.astra.sdk.utils.AstraEnvironment.PROD;
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 public class AstraConfig {
     public static final String TOKEN_KEY = "ASTRA_DB_APPLICATION_TOKEN";
+    public static final String SESSION_TOKEN_KEY = "ASTRA_SESSION_TOKEN";
+    public static final String SESSION_STORAGE_KEY = "ASTRA_SESSION_STORAGE";
     public static final String ENV_KEY = "ASTRA_ENV";
     public static final String LOCAL_ENDPOINT_KEY = "ASTRA_LOCAL_ENDPOINT";
+    private static final String KEYCHAIN_STORAGE = "keychain";
 
     private final CliContext ctx;
     @NonNull private IniFile backingIniFile;
@@ -100,28 +104,55 @@ public class AstraConfig {
         return path;
     }
 
-    private static Profile mkProfileFromSection(IniSection section, Path configFile) {
+    private Profile mkProfileFromSection(IniSection section) {
         val profileName = ProfileName.parse(section.name())
             .getRight(msg ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing profile name: " + msg), configFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing profile name: " + msg), backingFile)
             );
 
-        val tokenStr = section.lookupKey(TOKEN_KEY)
-            .orElseThrow(() ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@"), configFile)
-            );
+        val appToken = section.lookupKey(TOKEN_KEY);
+        val hasSessionToken = section.lookupKey(SESSION_TOKEN_KEY).isPresent() || section.lookupKey(SESSION_STORAGE_KEY).isPresent();
+
+        if (appToken.isEmpty() && !hasSessionToken) {
+            throw new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@ or @'!" + SESSION_TOKEN_KEY + "!@"), backingFile);
+        }
+
+        if (appToken.isPresent() && hasSessionToken) {
+            ctx.console().println("Warning: profile " + section.name() + " has both " + TOKEN_KEY + " and " + SESSION_TOKEN_KEY + "; using " + TOKEN_KEY + ". Remove one of them to silence this warning.");
+        }
+
+        val useAppToken = appToken.isPresent();
+        val keyName = useAppToken ? TOKEN_KEY : SESSION_TOKEN_KEY;
+        val tokenStr = useAppToken ? appToken.get() : resolveSessionToken(section);
 
         val token = AstraToken.parse(tokenStr)
             .getRight(msg ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing @'!" + TOKEN_KEY + "!@: " + msg), configFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing @'!" + keyName + "!@: " + msg), backingFile)
             );
 
         val env = lookupEnvironment(section)
             .getRight(msg ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), msg), configFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), msg), backingFile)
             );
 
-        return new Profile(Optional.of(profileName), token, env);
+        return new Profile(Optional.of(profileName), token, env, useAppToken ? Profile.TokenKind.ASTRA_CS : Profile.TokenKind.SESSION);
+    }
+
+    /** The session token stored inline, or in the OS keychain when the profile only holds the storage marker. */
+    private String resolveSessionToken(IniSection section) {
+        val inline = section.lookupKey(SESSION_TOKEN_KEY);
+        if (inline.isPresent()) {
+            return inline.get();
+        }
+
+        return Optional.ofNullable(CredentialStorageFactory.get().retrieve(CredentialStorageFactory.SERVICE_NAME, sessionAccount(section.name())))
+            .orElseThrow(() ->
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Could not read @'!" + SESSION_TOKEN_KEY + "!@ from the OS keychain; log in again to store it."), backingFile)
+            );
+    }
+
+    private static String sessionAccount(String profileName) {
+        return profileName + "." + SESSION_TOKEN_KEY;
     }
 
     private static String invalidProfileMsg(String profileName, String issue) {
@@ -161,7 +192,7 @@ public class AstraConfig {
     public List<Profile> profiles() {
         if (cachedProfiles == null) {
             cachedProfiles = backingIniFile.getSections().stream()
-                .map(section -> mkProfileFromSection(section, backingFile))
+                .map(this::mkProfileFromSection)
                 .toList();
         }
         return cachedProfiles;
@@ -218,6 +249,7 @@ public class AstraConfig {
             tempFile = Files.createTempFile(".astrarc_tmp", null);
             newIni.writeToFile(tempFile);
             FileUtils.atomicMove(tempFile, backingFile);
+            FileUtils.setOwnerReadWrite(backingFile);
             tempFile = null;
         } catch (IOException e) {
             throw new AstraConfigFileException("Error writing config file: " + e.getMessage(), backingFile);
@@ -241,6 +273,31 @@ public class AstraConfig {
 
         public void createProfile(ProfileName name, AstraToken token, AstraEnvironment env) {
             createProfile(name, token, env, Optional.empty());
+        }
+
+        /**
+         * Creates a profile holding a browser-login session token. With {@code useKeychain} and a usable OS keychain the
+         * JWT goes into the keychain and the profile keeps only the {@code ASTRA_SESSION_STORAGE} marker.
+         */
+        public void createSessionProfile(ProfileName name, AstraToken sessionToken, boolean useKeychain) {
+            createSessionProfile(name, sessionToken, useKeychain, PROD);
+        }
+
+        /** Same as {@link #createSessionProfile(ProfileName, AstraToken, boolean)}, recording the environment the token belongs to. */
+        public void createSessionProfile(ProfileName name, AstraToken sessionToken, boolean useKeychain, AstraEnvironment env) {
+            val storedInKeychain = useKeychain
+                && CredentialStorageFactory.get().store(CredentialStorageFactory.SERVICE_NAME, sessionAccount(name.unwrap()), sessionToken.unsafeUnwrap());
+
+            iniTransforms.add(ini -> ini.addSection(name.unwrap(), new TreeMap<>() {{
+                if (env != PROD) {
+                    put(ENV_KEY, env.name());
+                }
+                if (storedInKeychain) {
+                    put(SESSION_STORAGE_KEY, KEYCHAIN_STORAGE);
+                } else {
+                    put(SESSION_TOKEN_KEY, sessionToken.unsafeUnwrap());
+                }
+            }}));
         }
 
         public void createProfile(ProfileName name, AstraToken token, AstraEnvironment env, Optional<String> localEndpoint) {
@@ -274,6 +331,15 @@ public class AstraConfig {
                     .filter(s -> s.name().equals(src.unwrap()))
                     .findFirst()
                     .orElseThrow(() -> new AstraConfigFileException("Source profile '" + src + "' not found", backingFile));
+
+                // A keychain-stored session token is keyed by profile name, so the copy needs its own keychain entry.
+                if (srcSection.lookupKey(SESSION_STORAGE_KEY).isPresent()) {
+                    val manager = CredentialStorageFactory.get();
+                    val secret = manager.retrieve(CredentialStorageFactory.SERVICE_NAME, sessionAccount(src.unwrap()));
+                    if (secret != null) {
+                        manager.store(CredentialStorageFactory.SERVICE_NAME, sessionAccount(target.unwrap()), secret);
+                    }
+                }
 
                 ini.deleteSection(target.unwrap());
                 ini.addSection(target.unwrap(), srcSection);

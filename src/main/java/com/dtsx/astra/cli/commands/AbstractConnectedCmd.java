@@ -11,6 +11,7 @@ import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.core.properties.CliProperties.ConstEnvVars;
+import com.dtsx.astra.cli.utils.JwtUtils;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.val;
 import org.jetbrains.annotations.MustBeInvokedByOverriders;
@@ -18,10 +19,12 @@ import org.jetbrains.annotations.Nullable;
 import picocli.CommandLine.ArgGroup;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import static com.dtsx.astra.cli.core.output.ExitCode.INVALID_TOKEN;
 import static com.dtsx.astra.cli.core.output.ExitCode.PARSE_ISSUE;
 import static com.dtsx.astra.cli.core.output.ExitCode.PROFILE_NOT_FOUND;
 
@@ -208,7 +211,26 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
             }
         }
 
+        failIfLoginExpired(profile.get(), targetProfileName);
+
         return profile.get();
+    }
+
+    // Client-side convenience only, the server still validates. Login tokens are not refreshed, so an expired one means logging in again.
+    private void failIfLoginExpired(Profile profile, ProfileName profileName) {
+        if (!profile.isSessionToken() || !JwtUtils.isExpired(profile.token().unsafeUnwrap(), Instant.now())) {
+            return;
+        }
+
+        throw new AstraCliException(INVALID_TOKEN, """
+          @|bold,red Error: Your Astra login has expired.|@
+
+          > Profile '%s' holds a login token that has expired, and login tokens are not refreshed.
+        """.formatted(
+            profileName.unwrap()
+        ), List.of(
+            new Hint("Log in again:", "${cli.name} login" + (profileName.isDefault() ? "" : " --name " + profileName.unwrap() + " --no-default"))
+        ));
     }
 
     private List<ProfileName> resolveMirrorProfiles(AstraConfig config, Profile primary) {

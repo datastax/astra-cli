@@ -1,0 +1,81 @@
+package com.dtsx.astra.cli.operations;
+
+import com.dtsx.astra.cli.core.CliContext;
+import com.dtsx.astra.cli.core.config.AstraConfig;
+import com.dtsx.astra.cli.core.config.ProfileName;
+import com.dtsx.astra.cli.operations.LoginOperation.LoginRequest;
+import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
+import com.dtsx.astra.cli.utils.JwtUtils;
+import lombok.val;
+
+import java.time.Instant;
+import java.util.Optional;
+import java.util.function.Function;
+
+/**
+ * Makes a profile the active (default) one.
+ *
+ * <ul>
+ *   <li>If the target profile's stored token has not expired (or is an AstraCS token, which has no expiry), it is made
+ *       the default profile without any network call or browser.</li>
+ *   <li>Otherwise the browser login ({@link LoginOperation}) runs for that profile, so the organization
+ *       and role are chosen in the browser, and the new profile becomes the default.</li>
+ * </ul>
+ */
+public class AuthSwitchOperation implements Operation<AuthSwitchOperation.SwitchResult> {
+
+    public record SwitchRequest(
+        Optional<String> loginBaseUrl,
+        /** Profile to switch to. Defaults to "default". */
+        Optional<ProfileName> profileName,
+        Optional<String> database
+    ) {}
+
+    public sealed interface SwitchResult {}
+    public record Switched(ProfileName profileName, boolean loggedIn) implements SwitchResult {}
+    public record ProfileNotFound(ProfileName profileName) implements SwitchResult {}
+    public record LoginCancelled(ProfileName profileName) implements SwitchResult {}
+    public record LoginFailed(ProfileName profileName, String message) implements SwitchResult {}
+
+    private final CliContext ctx;
+    private final SwitchRequest request;
+    private final Function<LoginRequest, LoginResult> login;
+
+    public AuthSwitchOperation(CliContext ctx, SwitchRequest request) {
+        this(ctx, request, loginRequest -> new LoginOperation(ctx, loginRequest).execute());
+    }
+
+    public AuthSwitchOperation(CliContext ctx, SwitchRequest request, Function<LoginRequest, LoginResult> login) {
+        this.ctx = ctx;
+        this.request = request;
+        this.login = login;
+    }
+
+    @Override
+    public SwitchResult execute() {
+        val target = request.profileName().orElse(ProfileName.DEFAULT);
+        val config = AstraConfig.readAstraConfigFile(ctx, null, false);
+
+        val profile = config.lookupProfile(target);
+
+        if (profile.isEmpty()) {
+            return new ProfileNotFound(target);
+        }
+
+        // Client-side check only; the server stays the authority on whether the token is valid.
+        if (!profile.get().isSessionToken() || !JwtUtils.isExpired(profile.get().token().unsafeUnwrap(), Instant.now())) {
+            if (!target.isDefault()) {
+                config.modify(modCtx -> modCtx.setDefault(target));
+            }
+            return new Switched(target, false);
+        }
+
+        ctx.console().println("Token for profile '" + target.unwrap() + "' has expired; opening browser to log in.");
+
+        return switch (login.apply(new LoginRequest(request.loginBaseUrl(), Optional.of(target), true, Optional.empty(), request.database(), Optional.empty()))) {
+            case LoginOperation.LoginSuccess _ -> new Switched(target, true);
+            case LoginOperation.LoginCancelled _ -> new LoginCancelled(target);
+            case LoginOperation.LoginError e -> new LoginFailed(target, e.message());
+        };
+    }
+}

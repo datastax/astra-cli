@@ -9,15 +9,18 @@ import com.dtsx.astra.cli.commands.ConnectionOptions.CredsSpec;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
+import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.core.properties.CliPropertiesImpl;
 import com.dtsx.astra.cli.operations.Operation;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
+import com.dtsx.astra.cli.unit.utils.JwtUtilsTest;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.SneakyThrows;
 import lombok.val;
+import net.jqwik.api.Example;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Group;
 import net.jqwik.api.Property;
@@ -34,6 +37,7 @@ import java.util.stream.Collectors;
 
 import static com.dtsx.astra.cli.utils.StringUtils.trimIndent;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 @Group
@@ -147,6 +151,62 @@ public class AbstractConnectedCmdTest {
                 assertThat(mkCmdWithOpts(new ConnectionOptions()).profileContext().mirrors())
                     .containsExactlyInAnyOrderElementsOf(expectedMirrors);
             }
+        }
+    }
+
+    @Group
+    public class expiredLogin {
+        private static final String EXPIRED_JWT = JwtUtilsTest.jwtWithPayload("{\"sub\":\"u\",\"exp\":1000000000}");
+        private static final String VALID_JWT = JwtUtilsTest.jwtWithPayload("{\"sub\":\"u\",\"exp\":4000000000}");
+
+        @SneakyThrows
+        private void writeDefaultProfile(String token) {
+            val cfgPath = AstraConfig.resolveDefaultAstraConfigFile(ctx.get());
+            Files.createDirectories(cfgPath.getParent());
+            Files.writeString(cfgPath, "[default]\nASTRA_SESSION_TOKEN=" + token + "\n");
+        }
+
+        @Example
+        public void expired_login_jwt_is_rejected_with_a_login_hint() {
+            writeDefaultProfile(EXPIRED_JWT);
+
+            val cmd = mkCmdWithOpts(new ConnectionOptions());
+
+            assertThatThrownBy(cmd::profileContext)
+                .isInstanceOf(AstraCliException.class)
+                .hasMessageContaining("Your Astra login has expired")
+                .satisfies(e -> assertThat(((AstraCliException) e).nextSteps()).anyMatch(h -> h.command().equals("${cli.name} login")));
+        }
+
+        @Example
+        @SneakyThrows
+        public void expired_login_jwt_on_a_named_profile_hints_at_login_without_changing_the_default() {
+            val cfgPath = AstraConfig.resolveDefaultAstraConfigFile(ctx.get());
+            Files.createDirectories(cfgPath.getParent());
+            Files.writeString(cfgPath, "[work]\nASTRA_SESSION_TOKEN=" + EXPIRED_JWT + "\n");
+
+            val cmd = mkCmdWithOpts(mkOpts(o -> o.$config = new ConfigSpec(Optional.empty(), Optional.of(ProfileName.mkUnsafe("work")))));
+
+            assertThatThrownBy(cmd::profileContext)
+                .isInstanceOf(AstraCliException.class)
+                .satisfies(e -> assertThat(((AstraCliException) e).nextSteps()).anyMatch(h -> h.command().equals("${cli.name} login --name work --no-default")));
+        }
+
+        @Example
+        public void unexpired_login_jwt_is_used_as_is() {
+            writeDefaultProfile(VALID_JWT);
+
+            assertThat(mkCmdWithOpts(new ConnectionOptions()).profile().token().unsafeUnwrap()).isEqualTo(VALID_JWT);
+        }
+
+        @Example
+        @SneakyThrows
+        public void astracs_profile_is_not_checked_for_expiry() {
+            val cfgPath = AstraConfig.resolveDefaultAstraConfigFile(ctx.get());
+            Files.createDirectories(cfgPath.getParent());
+            Files.writeString(cfgPath, "[default]\nASTRA_DB_APPLICATION_TOKEN=" + EXPIRED_JWT + "\n");
+
+            assertThat(mkCmdWithOpts(new ConnectionOptions()).profile().isSessionToken()).isFalse();
         }
     }
 

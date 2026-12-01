@@ -114,6 +114,17 @@ astra setup
 
 The `astra config` subcommands can be further used to manage your configuration profiles.
 
+Alternatively, `astra login` signs you in through your browser (OAuth2 with PKCE), where you choose your organization and role, and saves the resulting session token as a profile. Pass `--database <endpoint>` to bind the token to that database's MCP endpoint and to store the profile under the environment that database belongs to; without it, the CLI warns that MCP servers will reject the token. `astra auth-switch --profile <name>` makes another profile the default, and opens the browser to log in again if that profile's session token has expired.
+
+`astra login` stores the session token in the OS keychain (macOS Keychain, Linux Secret Service) when one is available, and the profile keeps only a reference to it. Use `--keychain` or `--no-keychain` to choose explicitly; in a terminal the CLI asks where to store it, and without a terminal the keychain is used when available. With `--no-keychain`, the token is written to your `.astrarc` instead.
+
+Each profile holds one kind of credential:
+
+- a browser-login session token (`ASTRA_SESSION_TOKEN`), written by `astra login`;
+- an AstraCS token (`ASTRA_DB_APPLICATION_TOKEN`), written by `astra setup` or `astra config create --token`. AstraCS tokens are still supported, and the CLI does not check them for login expiry.
+
+`astra login` will not overwrite a profile that holds an AstraCS token; pick another profile with `--name <name>` instead.
+
 ### Using the CLI without a credentials file
 
 If you do not want to use a central credentials file, you can pass the `--token` (and optionally `--env`) flags to any command that requires authentication.
@@ -579,7 +590,8 @@ The Astra CLI will now respect the `$XDG_DATA_HOME` and `$XDG_CONFIG_HOME` envir
     <li>automatically patch cqlsh script to work on machines with a newer python version as default by testing for older python versions explicitly</li>
     <li>consistent support of the `--output` flag across all commands–either a format is supported, or the command will error out before doing anything</li>
     <li>removed `astra-init` script in favor of the `astra compgen` command</li>
-    <li>removed `astra login` since it was just an alias of `astra setup`</li>
+    <li>`astra login` is no longer an alias of `astra setup`; it now logs in through your browser (OAuth2 with PKCE), where you pick your organization and role, and stores the resulting session token in your `.astrarc` or the OS keychain</li>
+    <li>new `astra auth-switch [--profile name]` makes a profile the default; if that profile's login token has expired, it opens the browser to log in again</li>
     <li>`setup` command has been completely rewritten and improved to be much more interactive and user-friendly</li>
     <li>fewer API calls will be made due to better internal caching and logic (commands may be much faster now!)</li>
     <li>fixed inconsistent shell coloring in places (--no-color now definitively works everywhere)</li>

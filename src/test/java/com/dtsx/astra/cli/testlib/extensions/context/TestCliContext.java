@@ -72,7 +72,8 @@ public class TestCliContext implements AutoCloseable {
             options.fs(),
             options.gateways(),
             (_) -> { /* no upgrade notifier in tests for obvious reasons */ },
-            options.forceProfile()
+            options.forceProfile(),
+            Collections.emptyList()
         ));
     }
 
@@ -107,6 +108,9 @@ public class TestCliContext implements AutoCloseable {
             public boolean isTty() {
                 return true;
             }
+
+            @Override
+            public void openUrl(String url) { /* never open a real browser in tests */ }
         };
     }
 

@@ -107,7 +107,7 @@ public class SetupOperation implements Operation<SetupResult> {
 
         public SetupAction viewDocs() {
             return (_, _) -> {
-                ShellUtils.openURL(ctx.properties().cliDocsUrl());
+                ctx.env().openUrl(ctx.properties().cliDocsUrl());
                 return new ShowDocsLink();
             };
         }
