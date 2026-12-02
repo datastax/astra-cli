@@ -53,7 +53,7 @@ public class AuthSwitchCmd extends AbstractOperationalCmd<SwitchResult> {
 
     @Option(
         names = { "--database" },
-        description = "Endpoint of the database you will use MCP with (https://<db-id>-<region>.apps.<astra domain>). Only used if a new login is needed.",
+        description = "Astra database endpoint to scope this login token to (e.g. https://<db-id>-<region>.apps.astra.datastax.com). Only used if a new login is needed.",
         paramLabel = "ENDPOINT"
     )
     public Optional<String> $database = Optional.empty();
@@ -89,7 +89,6 @@ public class AuthSwitchCmd extends AbstractOperationalCmd<SwitchResult> {
         );
     }
 
-    // Thrown (not returned) so that the process exits non-zero; a returned OutputHuman exits 0.
     private OutputHuman handleProfileNotFound(AuthSwitchOperation.ProfileNotFound p) {
         val name = p.profileName();
 

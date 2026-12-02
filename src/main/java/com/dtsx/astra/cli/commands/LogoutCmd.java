@@ -30,7 +30,7 @@ import static com.dtsx.astra.cli.utils.CollectionUtils.sequencedMapOf;
 @Command(
     name = "logout",
     description = {
-        "Log out of an Astra OAuth browser login",
+        "Log out of an Astra session and revoke credentials",
         "",
         "The login is revoked on the server and the profile is removed from your configuration file."
     }

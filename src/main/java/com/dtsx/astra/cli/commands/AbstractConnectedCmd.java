@@ -229,7 +229,7 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
         throw new AstraCliException(INVALID_TOKEN, """
           @|bold,red Error: Your Astra login has expired.|@
 
-          > Profile '%s' holds a login token that has expired, and login tokens are not refreshed.
+          > Profile '%s' holds a login session that has expired and could not be renewed.
         """.formatted(
             profileName.unwrap()
         ), List.of(

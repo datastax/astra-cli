@@ -22,11 +22,11 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
 @Command(
     name = "login",
     description = {
-        "Log in to Astra via OAuth2",
+        "Log in to your Astra account",
         "",
-        "Opens a browser window to complete authentication (PKCE flow).",
+        "Opens a browser window to authenticate with Astra Portal.",
         "",
-        "The resulting token is written to @|code ~/.astrarc|@."
+        "The resulting credentials are written to your configuration file."
     }
 )
 @Example(
@@ -38,7 +38,7 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
     command = "${cli.name} login --name my-org"
 )
 @Example(
-    comment = "Log in for MCP access to a specific database",
+    comment = "Log in and scope token to a specific database",
     command = "${cli.name} login --database https://<db-id>-<region>.apps.astra.datastax.com"
 )
 public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
@@ -57,7 +57,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Option(
         names = { "--database" },
-        description = "Endpoint of the database you will use MCP with (https://<db-id>-<region>.apps.<astra domain>). The token is bound to that database's MCP URL.",
+        description = "Astra database endpoint to scope this login token to (e.g. https://<db-id>-<region>.apps.astra.datastax.com).",
         paramLabel = "ENDPOINT"
     )
     public Optional<String> $database = Optional.empty();
@@ -82,7 +82,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
     protected OutputHuman executeHuman(Supplier<LoginResult> result) {
         return switch (result.get()) {
             case LoginOperation.LoginSuccess s -> handleSuccess(s);
-            case LoginOperation.LoginCancelled _ -> handleCancelled();
+            case LoginOperation.LoginCancelled c -> handleCancelled();
             case LoginOperation.LoginError e -> handleError(e);
         };
     }
@@ -105,7 +105,6 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
         ));
     }
 
-    // Thrown (not returned) so that the process exits non-zero; a returned OutputHuman exits 0.
     private OutputHuman handleCancelled() {
         throw new AstraCliException(EXECUTION_CANCELLED, "@|bold,yellow Login timed out or was cancelled.|@ No profile was saved.");
     }

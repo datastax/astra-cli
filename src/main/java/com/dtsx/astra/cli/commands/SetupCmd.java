@@ -22,7 +22,6 @@ import com.dtsx.astra.cli.operations.SetupOperation.*;
 import com.dtsx.astra.cli.utils.StringUtils;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.val;
-import org.graalvm.collections.Pair;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 
@@ -238,30 +237,32 @@ public class SetupCmd extends AbstractOperationalCmd<SetupResult> {
         );
     }
 
+    private record ActionOption(String label, SetupAction action) {}
+
     private SetupAction promptForNextActionIfExistingUser(SetupActionSelector act, Path config) {
         printShouldSetupHeader(config, false, "");
 
-        val options = NEList.parse(new ArrayList<Pair<String, SetupAction>>() {{
-            add(Pair.create("Create a new profile", act.createProfile()));
+        val optionsList = new ArrayList<ActionOption>();
+        optionsList.add(new ActionOption("Create a new profile", act.createProfile()));
 
-            if (System.getenv(ConstEnvVars.COMPLETIONS_SETUP) == null && ctx.isNotWindows()) {
-                add(Pair.create("Set up shell autocomplete", act.explainAutocomplete()));
-            }
+        if (System.getenv(ConstEnvVars.COMPLETIONS_SETUP) == null && ctx.isNotWindows()) {
+            optionsList.add(new ActionOption("Set up shell autocomplete", act.explainAutocomplete()));
+        }
 
-            add(Pair.create("View the docs", act.viewDocs()));
+        optionsList.add(new ActionOption("View the docs", act.viewDocs()));
+        optionsList.add(new ActionOption("Cancel", act.cancel()));
 
-            add(Pair.create("Cancel", act.cancel()));
-        }}).orElseThrow();
+        val options = NEList.parse(optionsList).orElseThrow();
 
         val res = ctx.console().select("What would you like to do?")
             .options(options)
             .defaultOption(options.getFirst())
-            .mapper(Pair::getLeft)
+            .mapper(ActionOption::label)
             .fallbackFlag("")
             .fix(List.of(), "")
             .clearAfterSelection();
 
-        return res.getRight();
+        return res.action();
     }
 
     private void printShouldSetupHeader(Path config, boolean newUser, String extra) {

@@ -23,8 +23,8 @@ stdout: Use --help-all to get the full options list
 stdout: 
 stdout: Commands:
 stdout:   setup        Interactively set up the Astra CLI and create profiles
-stdout:   login        Log in to Astra via OAuth2
-stdout:   logout       Log out of an Astra OAuth browser login
+stdout:   login        Log in to your Astra account
+stdout:   logout       Log out of an Astra session and revoke credentials
 stdout:   auth-switch  Switch to a different profile, logging in again if its token has
 stdout:                  expired.
 stdout:   config       Manage your Astra CLI configuration profiles
