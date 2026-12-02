@@ -22,11 +22,11 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
 @Command(
     name = "login",
     description = {
-        "Log in to your Astra account",
+        "Log in to Astra via OAuth2",
         "",
-        "Opens a browser window to authenticate with Astra Portal.",
+        "Opens a browser window to complete authentication (PKCE flow).",
         "",
-        "The resulting credentials are written to your configuration file."
+        "The resulting token is written to @|code ~/.astrarc|@."
     }
 )
 @Example(
@@ -38,7 +38,7 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
     command = "${cli.name} login --name my-org"
 )
 @Example(
-    comment = "Log in and scope token to a specific database",
+    comment = "Log in for MCP access to a specific database",
     command = "${cli.name} login --database https://<db-id>-<region>.apps.astra.datastax.com"
 )
 public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
@@ -57,10 +57,22 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Option(
         names = { "--database" },
-        description = "Astra database endpoint to scope this login token to (e.g. https://<db-id>-<region>.apps.astra.datastax.com).",
+        description = "Endpoint of the database you will use MCP with (https://<db-id>-<region>.apps.<astra domain>). The token is bound to that database's MCP URL.",
         paramLabel = "ENDPOINT"
     )
     public Optional<String> $database = Optional.empty();
+
+    @Option(
+        names = { "--keychain", "--keyring" },
+        description = "Store the session token in the OS keychain without prompting."
+    )
+    public boolean $keychain = false;
+
+    @Option(
+        names = { "--no-keychain", "--no-keyring" },
+        description = "Store the session token in the configuration file (~/.astrarc) instead of the OS keychain."
+    )
+    public boolean $noKeychain = false;
 
     @Option(
         names = { "--resource" },
@@ -82,14 +94,20 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
     protected OutputHuman executeHuman(Supplier<LoginResult> result) {
         return switch (result.get()) {
             case LoginOperation.LoginSuccess s -> handleSuccess(s);
-            case LoginOperation.LoginCancelled c -> handleCancelled();
+            case LoginOperation.LoginCancelled _ -> handleCancelled();
             case LoginOperation.LoginError e -> handleError(e);
         };
     }
 
     @Override
     protected Operation<LoginResult> mkOperation() {
-        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database));
+        Optional<Boolean> useKeychain = Optional.empty();
+        if ($keychain) {
+            useKeychain = Optional.of(true);
+        } else if ($noKeychain) {
+            useKeychain = Optional.of(false);
+        }
+        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database, useKeychain));
     }
 
     private OutputHuman handleSuccess(LoginOperation.LoginSuccess s) {
@@ -105,6 +123,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
         ));
     }
 
+    // Thrown (not returned) so that the process exits non-zero; a returned OutputHuman exits 0.
     private OutputHuman handleCancelled() {
         throw new AstraCliException(EXECUTION_CANCELLED, "@|bold,yellow Login timed out or was cancelled.|@ No profile was saved.");
     }

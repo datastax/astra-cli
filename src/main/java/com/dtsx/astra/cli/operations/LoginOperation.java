@@ -3,6 +3,8 @@ package com.dtsx.astra.cli.operations;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
+import com.dtsx.astra.cli.core.credentials.CredentialStorageFactory;
+import com.dtsx.astra.cli.core.credentials.FileFallbackStorage;
 import com.dtsx.astra.cli.core.datatypes.NEList;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
@@ -82,18 +84,26 @@ public class LoginOperation implements Operation<LoginResult> {
 
     /**
      * {@code resource} overrides the one derived from the {@code database} endpoint; with neither, no resource is sent.
+     * {@code useKeychain} empty means ask (or keep the keychain when not on a TTY).
      */
     public record LoginRequest(
         Optional<String> loginBaseUrl,
         Optional<ProfileName> profileName,
         boolean setAsDefault,
         Optional<String> resource,
-        Optional<String> database
+        Optional<String> database,
+        Optional<Boolean> useKeychain
     ) {
         public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault) {
-            this(loginBaseUrl, profileName, setAsDefault, Optional.empty(), Optional.empty());
+            this(loginBaseUrl, profileName, setAsDefault, Optional.empty(), Optional.empty(), Optional.empty());
+        }
+
+        public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> resource, Optional<String> database) {
+            this(loginBaseUrl, profileName, setAsDefault, resource, database, Optional.empty());
         }
     }
+
+    public record StorageChoice(String label, boolean useKeychain) {}
 
     public sealed interface LoginResult {}
     public record LoginSuccess(ProfileName profileName, boolean isDefault) implements LoginResult {}
@@ -254,6 +264,7 @@ public class LoginOperation implements Operation<LoginResult> {
             return new LoginError(exchange.error());
         }
         val token = AstraToken.mkUnsafe(exchange.accessToken());
+        val useKeychain = promptStorageChoice();
 
         val env = resource.map(McpResourceUrl::environmentOf).orElse(AstraEnvironment.PROD);
         val config = AstraConfig.readAstraConfigFile(ctx, null, true);
@@ -262,7 +273,7 @@ public class LoginOperation implements Operation<LoginResult> {
         try {
             config.modify(modCtx -> {
                 modCtx.deleteProfile(profileName);
-                modCtx.createWebProfile(profileName, token, exchange.refreshToken(), expiresAt, env);
+                modCtx.createSessionProfile(profileName, token, exchange.refreshToken(), expiresAt, useKeychain, env);
                 if (request.setAsDefault()) {
                     modCtx.setDefault(profileName);
                 }
@@ -446,6 +457,42 @@ public class LoginOperation implements Operation<LoginResult> {
         } catch (IOException | IllegalArgumentException e) {
             return ExchangeOutcome.failure("Token exchange failed: " + e.getMessage());
         }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Credential Storage Selection
+    // -----------------------------------------------------------------------------------------
+
+    private boolean promptStorageChoice() {
+        val manager = CredentialStorageFactory.get();
+        if (manager instanceof FileFallbackStorage) {
+            return false;
+        }
+        if (request.useKeychain().isPresent()) {
+            return request.useKeychain().get();
+        }
+        if (ctx.isNotTty()) {
+            return true;
+        }
+
+        val optionsList = List.of(
+            new StorageChoice(manager.name() + " (Secure OS storage)", true),
+            new StorageChoice("Configuration file (~/.astrarc)", false)
+        );
+        val options = NEList.parse(optionsList).orElse(null);
+        if (options == null) {
+            return true;
+        }
+
+        val chosen = ctx.console().select("Where would you like to save your credentials?")
+            .options(options)
+            .defaultOption(options.getFirst())
+            .mapper(StorageChoice::label)
+            .fallbackFlag("--keychain")
+            .fix(ctx.originalArgs(), "--keychain")
+            .clearAfterSelection();
+
+        return chosen != null && chosen.useKeychain();
     }
 
     // -----------------------------------------------------------------------------------------

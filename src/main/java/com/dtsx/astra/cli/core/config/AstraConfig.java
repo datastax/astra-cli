@@ -21,6 +21,7 @@ import com.dtsx.astra.cli.commands.AbstractConnectedCmd.ProfileSource;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.completions.ProfileLinkedCompletionsCache;
 import static com.dtsx.astra.cli.core.config.ProfileName.DEFAULT;
+import com.dtsx.astra.cli.core.credentials.CredentialStorageFactory;
 import com.dtsx.astra.cli.core.datatypes.Either;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
@@ -47,10 +48,12 @@ import lombok.val;
 public class AstraConfig {
     public static final String TOKEN_KEY = "ASTRA_DB_APPLICATION_TOKEN";
     public static final String SESSION_TOKEN_KEY = "ASTRA_SESSION_TOKEN";
+    public static final String SESSION_STORAGE_KEY = "ASTRA_SESSION_STORAGE";
     public static final String REFRESH_TOKEN_KEY = "ASTRA_REFRESH_TOKEN";
     public static final String TOKEN_EXPIRES_AT_KEY = "ASTRA_TOKEN_EXPIRES_AT";
     public static final String ENV_KEY = "ASTRA_ENV";
     public static final String LOCAL_ENDPOINT_KEY = "ASTRA_LOCAL_ENDPOINT";
+    private static final String KEYCHAIN_STORAGE = "keychain";
 
     private final CliContext ctx;
     @NonNull private IniFile backingIniFile;
@@ -120,7 +123,7 @@ public class AstraConfig {
             );
 
         val appToken = section.lookupKey(TOKEN_KEY);
-        val hasSessionToken = section.lookupKey(SESSION_TOKEN_KEY).isPresent();
+        val hasSessionToken = section.lookupKey(SESSION_TOKEN_KEY).isPresent() || section.lookupKey(SESSION_STORAGE_KEY).isPresent();
 
         if (appToken.isEmpty() && !hasSessionToken) {
             throw new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@ or @'!" + SESSION_TOKEN_KEY + "!@"), backingFile);
@@ -147,12 +150,25 @@ public class AstraConfig {
         return new Profile(Optional.of(profileName), token, env, useAppToken ? Profile.TokenKind.ASTRA_CS : Profile.TokenKind.SESSION);
     }
 
-    /** The session token stored inline in the profile section. */
+    /** The session token stored inline, or in the OS keychain when the profile only holds the storage marker. */
     private String resolveSessionToken(IniSection section) {
-        return section.lookupKey(SESSION_TOKEN_KEY)
+        val inline = section.lookupKey(SESSION_TOKEN_KEY);
+        if (inline.isPresent()) {
+            return inline.get();
+        }
+
+        return Optional.ofNullable(CredentialStorageFactory.get().retrieve(CredentialStorageFactory.SERVICE_NAME, sessionAccount(section.name())))
             .orElseThrow(() ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + SESSION_TOKEN_KEY + "!@"), backingFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Could not read @'!" + SESSION_TOKEN_KEY + "!@ from the OS keychain; log in again to store it."), backingFile)
             );
+    }
+
+    private static String sessionAccount(String profileName) {
+        return profileName + "." + SESSION_TOKEN_KEY;
+    }
+
+    private static String refreshTokenAccount(String profileName) {
+        return profileName + "." + REFRESH_TOKEN_KEY;
     }
 
     private static String invalidProfileMsg(String profileName, String issue) {
@@ -246,12 +262,12 @@ public class AstraConfig {
         return lookupSection(profileName.unwrap())
             .flatMap((section) -> {
                 val expiresAt = section.lookupKey(TOKEN_EXPIRES_AT_KEY).flatMap(AstraConfig::parseEpochSeconds);
-                val refreshToken = section.lookupKey(REFRESH_TOKEN_KEY).filter(r -> !r.isBlank());
+                val refreshToken = CredentialStorageFactory.get().retrieve(CredentialStorageFactory.SERVICE_NAME, refreshTokenAccount(section.name()));
 
-                if (expiresAt.isEmpty() || refreshToken.isEmpty()) {
+                if (expiresAt.isEmpty() || refreshToken == null || refreshToken.isBlank()) {
                     return Optional.empty();
                 }
-                return Optional.of(new WebLogin(expiresAt.get(), refreshToken.get()));
+                return Optional.of(new WebLogin(expiresAt.get(), refreshToken));
             });
     }
 
@@ -277,14 +293,18 @@ public class AstraConfig {
     private static boolean isWebLogin(IniSection section) {
         return section.lookupKey(TOKEN_EXPIRES_AT_KEY).isPresent()
             || section.lookupKey(SESSION_TOKEN_KEY).isPresent()
-            || section.lookupKey(REFRESH_TOKEN_KEY).isPresent();
+            || section.lookupKey(SESSION_STORAGE_KEY).isPresent();
     }
 
     /** What identifies a login: its refresh token, or its session token. */
     private static String loginSecret(IniSection section) {
-        return section.lookupKey(REFRESH_TOKEN_KEY).filter(r -> !r.isBlank())
-            .or(() -> section.lookupKey(SESSION_TOKEN_KEY))
-            .orElse("");
+        val refreshToken = CredentialStorageFactory.get().retrieve(CredentialStorageFactory.SERVICE_NAME, refreshTokenAccount(section.name()));
+        if (refreshToken != null && !refreshToken.isBlank()) {
+            return refreshToken;
+        }
+        return section.lookupKey(SESSION_TOKEN_KEY).orElseGet(() ->
+            CredentialStorageFactory.get().retrieve(CredentialStorageFactory.SERVICE_NAME, sessionAccount(section.name()))
+        );
     }
 
     private static Optional<Instant> parseEpochSeconds(String raw) {
@@ -350,26 +370,44 @@ public class AstraConfig {
         }
 
         /**
-         * Creates a profile holding a browser-login session token and optional refresh token in ~/.astrarc.
+         * Creates a profile holding a browser-login session token. With {@code useKeychain} and a usable OS keychain the
+         * JWT goes into the keychain and the profile keeps only the {@code ASTRA_SESSION_STORAGE} marker.
          */
         public void createSessionProfile(ProfileName name, AstraToken sessionToken) {
-            createSessionProfile(name, sessionToken, null, null, PROD);
+            createSessionProfile(name, sessionToken, null, null, false, PROD);
         }
 
         public void createSessionProfile(ProfileName name, AstraToken sessionToken, AstraEnvironment env) {
-            createSessionProfile(name, sessionToken, null, null, env);
+            createSessionProfile(name, sessionToken, null, null, false, env);
         }
 
-        public void createWebProfile(ProfileName name, AstraToken accessToken, @Nullable String refreshToken, @Nullable Instant expiresAt, AstraEnvironment env) {
-            createSessionProfile(name, accessToken, refreshToken, expiresAt, env);
+        public void createSessionProfile(ProfileName name, AstraToken sessionToken, boolean useKeychain) {
+            createSessionProfile(name, sessionToken, null, null, useKeychain, PROD);
         }
 
-        public void createSessionProfile(ProfileName name, AstraToken sessionToken, @Nullable String refreshToken, @Nullable Instant expiresAt, AstraEnvironment env) {
+        public void createSessionProfile(ProfileName name, AstraToken sessionToken, boolean useKeychain, AstraEnvironment env) {
+            createSessionProfile(name, sessionToken, null, null, useKeychain, env);
+        }
+
+        public void createWebProfile(ProfileName name, AstraToken accessToken, @Nullable String refreshToken, Instant expiresAt, AstraEnvironment env) {
+            createSessionProfile(name, accessToken, refreshToken, expiresAt, true, env);
+        }
+
+        public void createSessionProfile(ProfileName name, AstraToken sessionToken, @Nullable String refreshToken, @Nullable Instant expiresAt, boolean useKeychain, AstraEnvironment env) {
             iniTransforms.add(ini -> {
+                val storage = CredentialStorageFactory.get();
+                val storedInKeychain = useKeychain
+                    && storage.store(CredentialStorageFactory.SERVICE_NAME, sessionAccount(name.unwrap()), sessionToken.unsafeUnwrap());
+
+                if (storedInKeychain && refreshToken != null) {
+                    storage.store(CredentialStorageFactory.SERVICE_NAME, refreshTokenAccount(name.unwrap()), refreshToken);
+                }
+
                 ini.addSection(name.unwrap(), new TreeMap<>() {{
-                    put(SESSION_TOKEN_KEY, sessionToken.unsafeUnwrap());
-                    if (refreshToken != null && !refreshToken.isBlank()) {
-                        put(REFRESH_TOKEN_KEY, refreshToken);
+                    if (storedInKeychain) {
+                        put(SESSION_STORAGE_KEY, KEYCHAIN_STORAGE);
+                    } else {
+                        put(SESSION_TOKEN_KEY, sessionToken.unsafeUnwrap());
                     }
                     if (expiresAt != null) {
                         put(TOKEN_EXPIRES_AT_KEY, String.valueOf(expiresAt.getEpochSecond()));
@@ -386,6 +424,7 @@ public class AstraConfig {
          */
         public void rotateWebTokens(String oldRefreshToken, AstraToken newAccessToken, String newRefreshToken, Instant newExpiresAt) {
             iniTransforms.add(ini -> {
+                val storage = CredentialStorageFactory.get();
                 val nodes = ini.nodes();
 
                 for (int i = 0; i < nodes.size(); i++) {
@@ -393,17 +432,20 @@ public class AstraConfig {
                         continue;
                     }
 
-                    val stored = section.lookupKey(REFRESH_TOKEN_KEY).orElse(null);
+                    val stored = storage.retrieve(CredentialStorageFactory.SERVICE_NAME, refreshTokenAccount(section.name()));
 
                     if (stored == null || !MessageDigest.isEqual(stored.getBytes(StandardCharsets.UTF_8), oldRefreshToken.getBytes(StandardCharsets.UTF_8))) {
                         continue;
                     }
 
-                    val pairs = new ArrayList<>(section.pairs().stream()
-                        .filter(p -> !p.key().equals(SESSION_TOKEN_KEY) && !p.key().equals(REFRESH_TOKEN_KEY) && !p.key().equals(TOKEN_EXPIRES_AT_KEY))
-                        .toList());
-                    pairs.add(new IniKVPair(List.of(), SESSION_TOKEN_KEY, newAccessToken.unsafeUnwrap()));
-                    pairs.add(new IniKVPair(List.of(), REFRESH_TOKEN_KEY, newRefreshToken));
+                    val saved = storage.store(CredentialStorageFactory.SERVICE_NAME, sessionAccount(section.name()), newAccessToken.unsafeUnwrap())
+                        && storage.store(CredentialStorageFactory.SERVICE_NAME, refreshTokenAccount(section.name()), newRefreshToken);
+
+                    if (!saved) {
+                        throw new AstraConfigFileException("Could not save the renewed login to the OS keychain", backingFile);
+                    }
+
+                    val pairs = new ArrayList<>(section.pairs().stream().filter(p -> !p.key().equals(TOKEN_EXPIRES_AT_KEY)).toList());
                     pairs.add(new IniKVPair(List.of(), TOKEN_EXPIRES_AT_KEY, String.valueOf(newExpiresAt.getEpochSecond())));
                     nodes.set(i, new IniSection(section.name(), pairs));
                 }
@@ -442,14 +484,43 @@ public class AstraConfig {
                     .findFirst()
                     .orElseThrow(() -> new AstraConfigFileException("Source profile '" + src + "' not found", backingFile));
 
+                if (!src.equals(target)) {
+                    deleteKeychainSecrets(ini, target.unwrap());
+                    copyKeychainSecrets(srcSection, target.unwrap());
+                }
+
                 ini.deleteSection(target.unwrap());
                 ini.addSection(target.unwrap(), srcSection);
             });
             cacheOps.add(() -> copyCacheDir(src, target));
         }
 
+        private void copyKeychainSecrets(IniSection srcSection, String targetName) {
+            if (srcSection.lookupKey(SESSION_STORAGE_KEY).isEmpty()) {
+                return;
+            }
+            val storage = CredentialStorageFactory.get();
+
+            val secret = storage.retrieve(CredentialStorageFactory.SERVICE_NAME, sessionAccount(srcSection.name()));
+            if (secret != null) {
+                storage.store(CredentialStorageFactory.SERVICE_NAME, sessionAccount(targetName), secret);
+            }
+
+            val refresh = storage.retrieve(CredentialStorageFactory.SERVICE_NAME, refreshTokenAccount(srcSection.name()));
+            if (refresh != null) {
+                storage.store(CredentialStorageFactory.SERVICE_NAME, refreshTokenAccount(targetName), refresh);
+            }
+        }
+
+        private void deleteKeychainSecrets(IniFile ini, String profileName) {
+            val storage = CredentialStorageFactory.get();
+            storage.delete(CredentialStorageFactory.SERVICE_NAME, sessionAccount(profileName));
+            storage.delete(CredentialStorageFactory.SERVICE_NAME, refreshTokenAccount(profileName));
+        }
+
         public void deleteProfile(ProfileName profileName) {
             iniTransforms.add(ini -> {
+                deleteKeychainSecrets(ini, profileName.unwrap());
                 ini.deleteSection(profileName.unwrap());
             });
 

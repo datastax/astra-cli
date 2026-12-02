@@ -82,10 +82,16 @@ public class AuthSwitchOperation implements Operation<AuthSwitchOperation.Switch
 
         ctx.console().println("Token for profile '" + target.unwrap() + "' has expired; opening browser to log in.");
 
-        return switch (login.apply(new LoginRequest(request.loginBaseUrl(), Optional.of(target), true, Optional.empty(), request.database()))) {
-            case LoginOperation.LoginSuccess s -> new Switched(target, true);
-            case LoginOperation.LoginCancelled c -> new LoginCancelled(target);
-            case LoginOperation.LoginError e -> new LoginFailed(target, e.message());
-        };
+        val res = login.apply(new LoginRequest(request.loginBaseUrl(), Optional.of(target), true, Optional.empty(), request.database()));
+        if (res instanceof LoginOperation.LoginSuccess) {
+            return new Switched(target, true);
+        }
+        if (res instanceof LoginOperation.LoginCancelled) {
+            return new LoginCancelled(target);
+        }
+        if (res instanceof LoginOperation.LoginError e) {
+            return new LoginFailed(target, e.message());
+        }
+        throw new IllegalStateException("Unexpected login result: " + res);
     }
 }

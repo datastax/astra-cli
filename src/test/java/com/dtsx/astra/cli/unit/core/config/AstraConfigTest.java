@@ -3,15 +3,18 @@ package com.dtsx.astra.cli.unit.core.config;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
+import com.dtsx.astra.cli.core.credentials.CredentialStorageFactory;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
 import com.dtsx.astra.cli.testlib.Fixtures;
+import com.dtsx.astra.cli.testlib.doubles.InMemoryCredentialStorage;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.SneakyThrows;
 import lombok.val;
 import org.assertj.core.api.InstanceOfAssertFactories;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -30,6 +33,11 @@ public class AstraConfigTest {
     @Nested
     public class session_token {
         private static final String JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig";
+
+        @AfterEach
+        void resetKeychain() {
+            CredentialStorageFactory.clearOverrideForTest();
+        }
 
         @Test
         @SneakyThrows
@@ -66,6 +74,35 @@ public class AstraConfigTest {
             assertThat(profile.isSessionToken()).isFalse();
             assertThat(profile.token()).isEqualTo(Fixtures.Token);
             assertThat(ctx.rawOutput()).anySatisfy(line -> assertThat(line.unwrap()).contains("work").contains("both"));
+        }
+
+        @Test
+        @SneakyThrows
+        public void keychain_marker_resolves_the_session_token_from_the_keychain() {
+            val keychain = new InMemoryCredentialStorage();
+            keychain.store(CredentialStorageFactory.SERVICE_NAME, "work.ASTRA_SESSION_TOKEN", JWT);
+            CredentialStorageFactory.setOverrideForTest(keychain);
+            val path = ctx.get().path(".astrarc");
+            Files.writeString(path, "[work]\nASTRA_SESSION_STORAGE=keychain\n");
+
+            val profile = AstraConfig.readAstraConfigFile(ctx.get(), path, false).lookupProfile(ProfileName.mkUnsafe("work")).orElseThrow();
+
+            assertThat(profile.isSessionToken()).isTrue();
+            assertThat(profile.token().unsafeUnwrap()).isEqualTo(JWT);
+        }
+
+        @Test
+        @SneakyThrows
+        public void keychain_marker_without_a_stored_token_fails_fast() {
+            CredentialStorageFactory.setOverrideForTest(new InMemoryCredentialStorage());
+            val path = ctx.get().path(".astrarc");
+            Files.writeString(path, "[work]\nASTRA_SESSION_STORAGE=keychain\n");
+
+            assertThatThrownBy(() -> AstraConfig.readAstraConfigFile(ctx.get(), path, false))
+                .asInstanceOf(InstanceOfAssertFactories.throwable(AstraConfigFileException.class))
+                .hasMessageContaining("work")
+                .hasMessageContaining("OS keychain")
+                .satisfies(ex -> assertThat(ex.code()).isEqualTo(PARSE_ISSUE));
         }
     }
 

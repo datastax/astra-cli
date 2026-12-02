@@ -2,6 +2,8 @@ package com.dtsx.astra.cli.unit.operations;
 
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
+import com.dtsx.astra.cli.core.credentials.CredentialStorageFactory;
+import com.dtsx.astra.cli.core.credentials.CredentialStorageManager;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LogoutOperation;
@@ -16,11 +18,15 @@ import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.val;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiConsumer;
 
@@ -35,6 +41,7 @@ public class LogoutOperationTest {
     @UseTestCtx(fs = "jimfs")
     private TestCliContext ctx;
 
+    private final Map<String, String> secrets = new HashMap<>();
     private final List<String> revoked = new ArrayList<>();
     private final List<AstraEnvironment> revokedEnvs = new ArrayList<>();
     private boolean serverDown = false;
@@ -47,6 +54,21 @@ public class LogoutOperationTest {
         revoked.add(token);
     };
 
+    @BeforeEach
+    void useInMemoryKeychain() {
+        CredentialStorageFactory.setOverrideForTest(new CredentialStorageManager() {
+            @Override public boolean store(String service, String account, String secret) { secrets.put(account, secret); return true; }
+            @Override public String retrieve(String service, String account) { return secrets.get(account); }
+            @Override public boolean delete(String service, String account) { return secrets.remove(account) != null; }
+            @Override public String name() { return "in-memory"; }
+        });
+    }
+
+    @AfterEach
+    void clearOverride() {
+        CredentialStorageFactory.clearOverrideForTest();
+    }
+
     private AstraConfig config() {
         return AstraConfig.readAstraConfigFile(ctx.get(), null, true);
     }
@@ -56,7 +78,7 @@ public class LogoutOperationTest {
     }
 
     @Test
-    void revokes_the_refresh_token_then_removes_the_profile() {
+    void revokes_the_refresh_token_then_removes_the_profile_and_its_keychain_entries() {
         val config = config();
         webLogin(config, "web", "the-refresh", AstraEnvironment.DEV);
 
@@ -65,6 +87,7 @@ public class LogoutOperationTest {
         assertThat(result).isEqualTo(new LoggedOut(List.of(WEB), true));
         assertThat(revoked).containsExactly("the-refresh");
         assertThat(revokedEnvs).containsExactly(AstraEnvironment.DEV);
+        assertThat(secrets).isEmpty();
         assertThat(config.profiles()).isEmpty();
     }
 
@@ -83,6 +106,7 @@ public class LogoutOperationTest {
         });
         assertThat(revoked).containsExactly("the-refresh");
         assertThat(config.profiles()).singleElement().satisfies(p -> assertThat(p.nameOrDefault().unwrap()).isEqualTo("other"));
+        assertThat(secrets).containsOnlyKeys("other.ASTRA_SESSION_TOKEN", "other.ASTRA_REFRESH_TOKEN");
     }
 
     @Test
@@ -105,6 +129,7 @@ public class LogoutOperationTest {
         val result = new LogoutOperation(config, WEB, revokeCall).execute();
 
         assertThat(result).isEqualTo(new LoggedOut(List.of(WEB), false));
+        assertThat(secrets).isEmpty();
         assertThat(config.profiles()).isEmpty();
     }
 
@@ -128,7 +153,7 @@ public class LogoutOperationTest {
     }
 
     @Test
-    void config_get_can_still_read_the_token_of_a_session_profile_by_key() {
+    void config_get_can_still_read_the_token_of_a_keychain_profile_by_key() {
         val config = config();
         webLogin(config, "web", "the-refresh", AstraEnvironment.PROD);
 

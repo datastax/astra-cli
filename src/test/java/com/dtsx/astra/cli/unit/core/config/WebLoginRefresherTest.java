@@ -3,6 +3,8 @@ package com.dtsx.astra.cli.unit.core.config;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.config.WebLoginRefresher;
+import com.dtsx.astra.cli.core.credentials.CredentialStorageFactory;
+import com.dtsx.astra.cli.core.credentials.CredentialStorageManager;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
@@ -10,13 +12,17 @@ import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.cli.utils.WebLoginClient.AccessToken;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.val;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 import static com.dtsx.astra.cli.core.output.ExitCode.INVALID_TOKEN;
@@ -32,9 +38,25 @@ public class WebLoginRefresherTest {
     @UseTestCtx(fs = "jimfs")
     private TestCliContext ctx;
 
+    private final Map<String, String> secrets = new HashMap<>();
     private final List<String> refreshCalls = new ArrayList<>();
     private final List<AstraEnvironment> refreshEnvs = new ArrayList<>();
     private Function<String, AccessToken> server = (_) -> new AccessToken(NEW_JWT, 900, "new-refresh");
+
+    @BeforeEach
+    void useInMemoryKeychain() {
+        CredentialStorageFactory.setOverrideForTest(new CredentialStorageManager() {
+            @Override public boolean store(String service, String account, String secret) { secrets.put(account, secret); return true; }
+            @Override public String retrieve(String service, String account) { return secrets.get(account); }
+            @Override public boolean delete(String service, String account) { return secrets.remove(account) != null; }
+            @Override public String name() { return "in-memory"; }
+        });
+    }
+
+    @AfterEach
+    void clearOverride() {
+        CredentialStorageFactory.clearOverrideForTest();
+    }
 
     private AstraConfig configWithLoginExpiringAt(Instant expiresAt) {
         return configWithLoginExpiringAt(expiresAt, AstraEnvironment.PROD);
@@ -61,7 +83,7 @@ public class WebLoginRefresherTest {
         refresher().refreshIfNeeded(config, WEB);
 
         assertThat(refreshCalls).isEmpty();
-        assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(OLD_JWT);
+        assertThat(secrets).containsEntry("web.ASTRA_SESSION_TOKEN", OLD_JWT);
     }
 
     @Test
@@ -81,8 +103,9 @@ public class WebLoginRefresherTest {
         refresher().refreshIfNeeded(config, WEB);
 
         assertThat(refreshCalls).containsExactly("old-refresh");
-        assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(NEW_JWT);
-        assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))).hasValue("new-refresh");
+        assertThat(secrets)
+            .containsEntry("web.ASTRA_SESSION_TOKEN", NEW_JWT)
+            .containsEntry("web.ASTRA_REFRESH_TOKEN", "new-refresh");
         assertThat(config.lookupWebLogin(WEB)).hasValueSatisfying(l -> assertThat(l.expiresAt()).isEqualTo(NOW.plusSeconds(900)));
         assertThat(config.profiles()).singleElement().satisfies(p -> assertThat(p.token().unsafeUnwrap()).isEqualTo(NEW_JWT));
     }
@@ -94,7 +117,7 @@ public class WebLoginRefresherTest {
 
         refresher().refreshIfNeeded(config, WEB);
 
-        assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))).hasValue("old-refresh");
+        assertThat(secrets).containsEntry("web.ASTRA_REFRESH_TOKEN", "old-refresh");
     }
 
     @Test
@@ -116,8 +139,9 @@ public class WebLoginRefresherTest {
 
         refresher().refreshIfNeeded(config, WEB);
 
-        assertThat(config.lookupSection("default").flatMap(s -> s.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))).hasValue("new-refresh");
-        assertThat(config.lookupSection("default").flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(NEW_JWT);
+        assertThat(secrets)
+            .containsEntry("default.ASTRA_REFRESH_TOKEN", "new-refresh")
+            .containsEntry("default.ASTRA_SESSION_TOKEN", NEW_JWT);
 
         refresher().refreshIfNeeded(config, ProfileName.DEFAULT);
         assertThat(refreshCalls).hasSize(1);
@@ -130,8 +154,7 @@ public class WebLoginRefresherTest {
 
         refresher().refreshIfNeeded(config, WEB);
 
-        assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(OLD_JWT);
-        assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))).hasValue("old-refresh");
+        assertThat(secrets).containsEntry("web.ASTRA_SESSION_TOKEN", OLD_JWT).containsEntry("web.ASTRA_REFRESH_TOKEN", "old-refresh");
     }
 
     @Test
