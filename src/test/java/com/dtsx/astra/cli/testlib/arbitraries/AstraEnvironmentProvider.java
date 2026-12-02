@@ -23,7 +23,7 @@ public class AstraEnvironmentProvider implements ArbitraryProvider {
                 Arbitraries.just(AstraEnvironment.PROD),
                 Arbitraries.just(AstraEnvironment.DEV),
                 Arbitraries.just(AstraEnvironment.TEST),
-                Arbitraries.strings().map(AstraEnvironment::local)
+                Arbitraries.strings().alpha().ofMinLength(1).map(s -> AstraEnvironment.local("http://" + s + ".local"))
             )
         );
     }

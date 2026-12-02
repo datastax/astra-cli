@@ -34,15 +34,7 @@ public class ConfigGetOperation implements Operation<GetConfigResult> {
         }
 
         if (request.key.isPresent()) {
-            // the token of a browser login lives in the OS keychain, not in the file
-            val keyValue = section.get().lookupKey(request.key.get()).or(() ->
-                (request.key.get().equals(AstraConfig.TOKEN_KEY) || request.key.get().equals(AstraConfig.SESSION_TOKEN_KEY))
-                    ? config.profiles().stream()
-                        .filter((p) -> p.nameOrDefault().unwrap().equals(request.profileName))
-                        .findFirst()
-                        .map((p) -> p.token().unsafeUnwrap())
-                    : Optional.empty()
-            );
+            val keyValue = section.get().lookupKey(request.key.get());
 
             if (keyValue.isPresent()) {
                 return new SpecificKeyValue(keyValue.get());

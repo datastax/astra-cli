@@ -62,7 +62,7 @@ public class AuthSwitchCmdTest {
                 // what LoginOperation does on success: replace the profile and make it the default
                 AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx -> {
                     modCtx.deleteProfile(request.profileName().orElseThrow());
-                    modCtx.createSessionProfile(request.profileName().orElseThrow(), AstraToken.mkUnsafe(NEW_JWT), false);
+                    modCtx.createSessionProfile(request.profileName().orElseThrow(), AstraToken.mkUnsafe(NEW_JWT));
                     modCtx.setDefault(request.profileName().orElseThrow());
                 });
             }
@@ -78,7 +78,7 @@ public class AuthSwitchCmdTest {
                 val name = (ProfileName) nameAndTokenPairs[i];
                 val token = AstraToken.mkUnsafe((String) nameAndTokenPairs[i + 1]);
                 if (token.unsafeUnwrap().startsWith("eyJ")) {
-                    modCtx.createSessionProfile(name, token, false);
+                    modCtx.createSessionProfile(name, token);
                 } else {
                     modCtx.createProfile(name, token, AstraEnvironment.PROD);
                 }
@@ -147,7 +147,7 @@ public class AuthSwitchCmdTest {
 
         assertThat(result).isEqualTo(new AuthSwitchOperation.Switched(STAGING, true));
         assertThat(login.requests).containsExactly(new LoginRequest(
-            Optional.of("http://localhost:1/v1/login"), Optional.of(STAGING), true, Optional.empty(), Optional.of(db), Optional.empty()
+            Optional.of("http://localhost:1/v1/login"), Optional.of(STAGING), true, Optional.empty(), Optional.of(db)
         ));
         assertThat(tokenOf(STAGING)).isEqualTo(NEW_JWT);
         assertThat(tokenOf(DEFAULT)).isEqualTo(NEW_JWT);

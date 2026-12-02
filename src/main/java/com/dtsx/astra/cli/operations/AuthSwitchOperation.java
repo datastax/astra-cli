@@ -82,9 +82,9 @@ public class AuthSwitchOperation implements Operation<AuthSwitchOperation.Switch
 
         ctx.console().println("Token for profile '" + target.unwrap() + "' has expired; opening browser to log in.");
 
-        return switch (login.apply(new LoginRequest(request.loginBaseUrl(), Optional.of(target), true, Optional.empty(), request.database(), Optional.empty()))) {
-            case LoginOperation.LoginSuccess _ -> new Switched(target, true);
-            case LoginOperation.LoginCancelled _ -> new LoginCancelled(target);
+        return switch (login.apply(new LoginRequest(request.loginBaseUrl(), Optional.of(target), true, Optional.empty(), request.database()))) {
+            case LoginOperation.LoginSuccess s -> new Switched(target, true);
+            case LoginOperation.LoginCancelled c -> new LoginCancelled(target);
             case LoginOperation.LoginError e -> new LoginFailed(target, e.message());
         };
     }

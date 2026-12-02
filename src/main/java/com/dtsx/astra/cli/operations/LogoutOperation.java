@@ -13,7 +13,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.val;
 
 /**
- * Logs out of an OAuth session: revokes the token and deletes the local profile and keychain credentials.
+ * Logs out of an OAuth session: revokes the token and deletes the local profile.
  */
 @RequiredArgsConstructor
 public class LogoutOperation implements Operation<LogoutResult> {

@@ -2,14 +2,11 @@ package com.dtsx.astra.cli.unit.commands;
 
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
-import com.dtsx.astra.cli.core.credentials.CredentialStorageFactory;
-import com.dtsx.astra.cli.core.credentials.FileFallbackStorage;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LoginOperation;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginRequest;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
 import com.dtsx.astra.cli.testlib.Fixtures;
-import com.dtsx.astra.cli.testlib.doubles.InMemoryCredentialStorage;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
@@ -18,8 +15,6 @@ import com.sun.net.httpserver.HttpServer;
 import lombok.SneakyThrows;
 import lombok.val;
 import org.assertj.core.api.InstanceOfAssertFactories;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -53,17 +48,6 @@ public class LoginCmdTest {
 
     @UseTestCtx(fs = "jimfs")
     private TestCliContext ctx;
-
-    // Tests run on a TTY, so the storage prompt is skipped by the file-backed storage unless a test installs a keychain double.
-    @BeforeEach
-    void useFileStorage() {
-        CredentialStorageFactory.setOverrideForTest(new FileFallbackStorage());
-    }
-
-    @AfterEach
-    void clearKeychain() {
-        CredentialStorageFactory.clearOverrideForTest();
-    }
 
     // -----------------------------------------------------------------------------------------
     // Helpers
@@ -258,8 +242,7 @@ public class LoginCmdTest {
                     Optional.of(ProfileName.mkUnsafe("pkce-profile")),
                     true,
                     Optional.empty(),
-                    Optional.of(dbEndpoint),
-                    Optional.empty()
+                    Optional.of(dbEndpoint)
                 );
                 val future = startOperation(request);
 
@@ -396,8 +379,7 @@ public class LoginCmdTest {
                     Optional.of(ProfileName.mkUnsafe("dev-profile")),
                     false,
                     Optional.empty(),
-                    Optional.of(devDb),
-                    Optional.of(false)
+                    Optional.of(devDb)
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -494,8 +476,7 @@ public class LoginCmdTest {
                 url -> new LoginRequest(
                     Optional.of(url), Optional.of(ProfileName.mkUnsafe("explicit-profile")), false,
                     Optional.of("https://explicit.example/v1/mcp"),
-                    Optional.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com"),
-                    Optional.empty()
+                    Optional.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com")
                 ),
                 authorizeUrl -> assertThat(queryParam(authorizeUrl, "resource")).isEqualTo("https://explicit.example/v1/mcp")
             );
@@ -509,8 +490,7 @@ public class LoginCmdTest {
             val future = startOperation(new LoginRequest(
                 Optional.of("http://localhost:1/v1/login"), Optional.of(ProfileName.mkUnsafe("baddb-profile")), false,
                 Optional.empty(),
-                Optional.of("https://example.com"),
-                Optional.empty()
+                Optional.of("https://example.com")
             ));
 
             assertThat(future.get(10, TimeUnit.SECONDS))
@@ -833,7 +813,7 @@ public class LoginCmdTest {
 
         /** Runs a full login that answers the token exchange with {@code jwt}. */
         @SneakyThrows
-        private LoginResult loginReturning(String profileName, String jwt, Optional<Boolean> useKeychain) {
+        private LoginResult loginReturning(String profileName, String jwt) {
             val mockServer = newMockAuthServer();
             mockServer.createContext("/v2/oauth/token", exchange -> {
                 val resp = ("{\"access_token\":\"" + jwt + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}").getBytes(StandardCharsets.UTF_8);
@@ -847,10 +827,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe(profileName)),
-                    false,
-                    Optional.empty(),
-                    Optional.empty(),
-                    useKeychain
+                    false
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -887,39 +864,17 @@ public class LoginCmdTest {
 
         @Test
         @SneakyThrows
-        void writes_only_the_session_key_when_the_keychain_is_declined() {
-            assertThat(loginReturning("plain", JWT, Optional.of(false))).isInstanceOf(LoginOperation.LoginSuccess.class);
+        void writes_only_the_session_key_to_profile() {
+            assertThat(loginReturning("plain", JWT)).isInstanceOf(LoginOperation.LoginSuccess.class);
 
             val section = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupSection("plain").orElseThrow();
             assertThat(section.lookupKey(AstraConfig.SESSION_TOKEN_KEY)).hasValue(JWT);
             assertThat(section.lookupKey(AstraConfig.TOKEN_KEY)).isEmpty();
-            assertThat(section.lookupKey(AstraConfig.SESSION_STORAGE_KEY)).isEmpty();
         }
 
         @Test
         @SneakyThrows
-        void stores_the_session_jwt_in_the_keychain_when_enabled() {
-            val keychain = new InMemoryCredentialStorage();
-            CredentialStorageFactory.setOverrideForTest(keychain);
-
-            assertThat(loginReturning("vault", JWT, Optional.of(true))).isInstanceOf(LoginOperation.LoginSuccess.class);
-
-            val section = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupSection("vault").orElseThrow();
-            assertThat(section.lookupKey(AstraConfig.SESSION_STORAGE_KEY)).hasValue("keychain");
-            assertThat(section.lookupKey(AstraConfig.SESSION_TOKEN_KEY)).isEmpty();
-            assertThat(keychain.retrieve(CredentialStorageFactory.SERVICE_NAME, "vault.ASTRA_SESSION_TOKEN")).isEqualTo(JWT);
-
-            val saved = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("vault")).orElseThrow();
-            assertThat(saved.isSessionToken()).isTrue();
-            assertThat(saved.token().unsafeUnwrap()).isEqualTo(JWT);
-        }
-
-        @Test
-        @SneakyThrows
-        void stores_refresh_token_and_expiry_in_keychain() {
-            val keychain = new InMemoryCredentialStorage();
-            CredentialStorageFactory.setOverrideForTest(keychain);
-
+        void stores_refresh_token_and_expiry_in_profile() {
             val mockServer = newMockAuthServer();
             mockServer.createContext("/v2/oauth/token", exchange -> {
                 val resp = ("{\"access_token\":\"" + JWT + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"refresh-token-xyz\"}").getBytes(StandardCharsets.UTF_8);
@@ -933,10 +888,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("web-login-profile")),
-                    false,
-                    Optional.empty(),
-                    Optional.empty(),
-                    Optional.of(true)
+                    false
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -950,8 +902,11 @@ public class LoginCmdTest {
                 val webLogin = config.lookupWebLogin(ProfileName.mkUnsafe("web-login-profile"));
                 assertThat(webLogin).isPresent();
                 assertThat(webLogin.get().refreshToken()).isEqualTo("refresh-token-xyz");
-                assertThat(keychain.retrieve(CredentialStorageFactory.SERVICE_NAME, "web-login-profile.ASTRA_SESSION_TOKEN")).isEqualTo(JWT);
-                assertThat(keychain.retrieve(CredentialStorageFactory.SERVICE_NAME, "web-login-profile.ASTRA_REFRESH_TOKEN")).isEqualTo("refresh-token-xyz");
+
+                val section = config.lookupSection("web-login-profile").orElseThrow();
+                assertThat(section.lookupKey(AstraConfig.SESSION_TOKEN_KEY)).hasValue(JWT);
+                assertThat(section.lookupKey(AstraConfig.REFRESH_TOKEN_KEY)).hasValue("refresh-token-xyz");
+                assertThat(section.lookupKey(AstraConfig.TOKEN_EXPIRES_AT_KEY)).isPresent();
             } finally {
                 mockServer.stop(0);
             }
@@ -961,10 +916,10 @@ public class LoginCmdTest {
         @SneakyThrows
         void refreshes_an_existing_session_profile_in_place() {
             AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
-                modCtx.createSessionProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), false)
+                modCtx.createSessionProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT))
             );
 
-            assertThat(loginReturning("work", NEW_JWT, Optional.of(false))).isInstanceOf(LoginOperation.LoginSuccess.class);
+            assertThat(loginReturning("work", NEW_JWT)).isInstanceOf(LoginOperation.LoginSuccess.class);
 
             val saved = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("work")).orElseThrow();
             assertThat(saved.isSessionToken()).isTrue();

@@ -32,7 +32,7 @@ import static com.dtsx.astra.cli.utils.CollectionUtils.sequencedMapOf;
     description = {
         "Log out of an Astra OAuth browser login",
         "",
-        "The login is revoked on the server and the profile is removed from your configuration file and the OS keychain."
+        "The login is revoked on the server and the profile is removed from your configuration file."
     }
 )
 @Example(

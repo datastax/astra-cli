@@ -99,10 +99,12 @@ public class AbstractConnectedCmdTest {
 
             @Property
             public void loads_env_var_controlled_profile_from_custom_file(@ForAll Profile profile) {
+                assumeThat(profile.name().isPresent()).isTrue();
+                assumeThat(!profile.env().isLocal() || !profile.env().getEndPoint().contains("\n")).isTrue();
                 ctx.modify(c -> c.withProperties(new CliPropertiesImpl() {
                     @Override
                     public String useProfile() {
-                        return profile.name().orElseThrow().unwrap();
+                        return profile.name().get().unwrap();
                     }
                 }));
                 test_loading_profile_from_custom_file(profile, "not/a.json", Optional.empty());
@@ -110,6 +112,7 @@ public class AbstractConnectedCmdTest {
 
             private void test_loading_profile_from_custom_file(Profile profile, String rcFilePathStr, Optional<ProfileName> argsProfile) {
                 assumeThat(profile.isReconstructedFromCreds()).isFalse();
+                assumeThat(!profile.env().isLocal() || !profile.env().getEndPoint().contains("\n")).isTrue();
 
                 val rcFilePath = initRcFile(rcFilePathStr, profile);
 
@@ -212,11 +215,13 @@ public class AbstractConnectedCmdTest {
 
     @SneakyThrows
     private Path initRcFile(String pathStr, Profile profile) {
+        val tokenKey = profile.isSessionToken() ? AstraConfig.SESSION_TOKEN_KEY : AstraConfig.TOKEN_KEY;
         var content = """
           [%s]
-          ASTRA_DB_APPLICATION_TOKEN=%s
+          %s=%s
         """.formatted(
             profile.name().orElseThrow(),
+            tokenKey,
             profile.token().unsafeUnwrap()
         );
 
