@@ -26,11 +26,15 @@ import picocli.CommandLine.ArgGroup;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
 
 public abstract class DataAPIStartImpl extends AbstractPromptForKeyspaceCmd<DataAPIExecResult> {
+    /** A login token with less than this left is renewed before it is embedded in a script. */
+    static final Duration SCRIPT_MIN_TOKEN_LIFETIME = Duration.ofMinutes(10);
+
     @ArgGroup(heading = "%nLanguage selectors:%n")
     public LanguageSelector $language = new LanguageSelector() {{ $node = true; }};
 
@@ -98,6 +102,12 @@ public abstract class DataAPIStartImpl extends AbstractPromptForKeyspaceCmd<Data
     protected abstract String code();
 
     protected abstract boolean isRepl();
+
+    /** The token is embedded in the script handed to python or node, and nothing renews it while that runs. */
+    @Override
+    protected Duration minTokenLifetime() {
+        return SCRIPT_MIN_TOKEN_LIFETIME;
+    }
 
     @Override
     @MustBeInvokedByOverriders

@@ -21,6 +21,7 @@ import picocli.CommandLine.ArgGroup;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -60,6 +61,14 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
 
     protected boolean requiresAstraCsToken() {
         return false;
+    }
+
+    /**
+     * How much lifetime a login token must have left when the command starts; a token with less is renewed first.
+     * Commands that hand the token to a long-lived process raise this, since nothing renews it afterwards.
+     */
+    protected Duration minTokenLifetime() {
+        return WebLoginRefresher.REFRESH_MARGIN;
     }
 
     private void failIfAstraCsTokenRequired() {
@@ -261,7 +270,7 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
             }
         }
 
-        WebLoginRefresher.forContext(ctx).refreshIfNeeded(config, targetProfileName);
+        WebLoginRefresher.forContext(ctx).refreshIfNeeded(config, targetProfileName, minTokenLifetime());
 
         val currentProfile = config.lookupProfile(targetProfileName).orElseThrow();
         failIfLoginExpired(currentProfile, targetProfileName);
