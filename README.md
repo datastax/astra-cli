@@ -114,16 +114,38 @@ astra setup
 
 The `astra config` subcommands can be further used to manage your configuration profiles.
 
-Alternatively, `astra login` signs you in through your browser (OAuth2 with PKCE), where you choose your organization and role, and saves the resulting session token as a profile. Pass `--database <endpoint>` to bind the token to that database's MCP endpoint and to store the profile under the environment that database belongs to; without it, the CLI warns that MCP servers will reject the token. `astra auth-switch --profile <name>` makes another profile the default, and opens the browser to log in again if that profile's session token has expired.
-
-`astra login` stores the session token in the OS keychain (macOS Keychain, Linux Secret Service) when one is available, and the profile keeps only a reference to it. Use `--keychain` or `--no-keychain` to choose explicitly; in a terminal the CLI asks where to store it, and without a terminal the keychain is used when available. With `--no-keychain`, the token is written to your `.astrarc` instead.
+Alternatively, `astra login` signs you in through your browser (OAuth2 with PKCE), where you choose your organization and role, and saves the resulting session token as a profile. `astra auth-switch --profile <name>` makes another profile the default, and opens the browser to log in again if that profile's session token has expired, asking for the same scope and resource as before.
 
 Each profile holds one kind of credential:
 
-- a browser-login session token (`ASTRA_SESSION_TOKEN`), written by `astra login`;
-- an AstraCS token (`ASTRA_DB_APPLICATION_TOKEN`), written by `astra setup` or `astra config create --token`. AstraCS tokens are still supported, and the CLI does not check them for login expiry.
+- a browser-login session token (`ASTRA_SESSION_TOKEN`), a short-lived JWT written by `astra login`;
+- an AstraCS token (`ASTRA_DB_APPLICATION_TOKEN`), written by `astra setup` or `astra config create --token`. AstraCS tokens are still supported and behave as before, and the CLI does not check them for login expiry.
 
 `astra login` will not overwrite a profile that holds an AstraCS token; pick another profile with `--name <name>` instead.
+
+### Logging in with the browser
+
+```bash
+astra login [--name <profile>] [--no-default] [--database <endpoint> [--mcp]] [--scope "<scopes>"]
+```
+
+- The organization and role are chosen in the browser. There is no role flag.
+- `--database <endpoint>` sends the database URL as the RFC 8707 `resource`. With `--mcp` it sends the database's MCP URL instead. `--scope` sends a space-delimited scope. The CLI sends these on request, but it does not assume the token's `aud` equals the requested resource; the server decides what the token is bound to.
+- The CLI finds the authorize, token and revocation endpoints from the login server's metadata (RFC 8414, falling back to OpenID Connect discovery) and checks the issuer. It stores them in the profile with what was requested and what was granted (`ASTRA_GRANT_*` keys in `.astrarc`). Tokens live in `.astrarc`; OS keychain storage is not part of this version.
+
+### Token renewal
+
+Login tokens are valid for about one hour. Before a command runs, the CLI renews a login token that has less than 60 seconds left, using the refresh token and the token endpoint stored at login. `astra db data-api` (including the Python and JS shells) renews a token with less than 10 minutes left, because the token is embedded in the script it starts and nothing renews it while the shell runs. A shell open for longer than the token lifetime starts failing; start a new one.
+
+Renewal does not widen the grant: the login server re-issues the scope recorded at login. If a command needs more, log in again with `--scope`. If renewal fails and the token has expired, the command stops and tells you to log in again. Profiles saved before the grant was recorded have no stored token endpoint; log in again.
+
+### Logging out
+
+`astra logout [profile]` revokes the login at the stored revocation endpoint and removes the profile (and its default copy). The command says whether the server revoked the login, could not be reached, or no revocation endpoint was stored.
+
+### Commands that need an AstraCS token
+
+`astra db cqlsh`, `astra db dsbulk`, `astra dotenv` and `astra db create-dotenv` need an AstraCS token. With a login profile they stop and list the profiles that hold one. `astra token get` still works with a login profile and notes that the token is a short-lived JWT.
 
 ### Using the CLI without a credentials file
 
@@ -590,7 +612,7 @@ The Astra CLI will now respect the `$XDG_DATA_HOME` and `$XDG_CONFIG_HOME` envir
     <li>automatically patch cqlsh script to work on machines with a newer python version as default by testing for older python versions explicitly</li>
     <li>consistent support of the `--output` flag across all commands–either a format is supported, or the command will error out before doing anything</li>
     <li>removed `astra-init` script in favor of the `astra compgen` command</li>
-    <li>`astra login` is no longer an alias of `astra setup`; it now logs in through your browser (OAuth2 with PKCE), where you pick your organization and role, and stores the resulting session token in your `.astrarc` or the OS keychain</li>
+    <li>`astra login` is no longer an alias of `astra setup`; it now logs in through your browser (OAuth2 with PKCE), where you pick your organization and role, and stores the resulting session token in your `.astrarc`</li>
     <li>new `astra auth-switch [--profile name]` makes a profile the default; if that profile's login token has expired, it opens the browser to log in again</li>
     <li>`setup` command has been completely rewritten and improved to be much more interactive and user-friendly</li>
     <li>fewer API calls will be made due to better internal caching and logic (commands may be much faster now!)</li>
