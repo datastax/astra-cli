@@ -46,7 +46,8 @@ public class WebLoginClientTest {
             exchange.close();
         });
         server.start();
-        client = new WebLoginClient("http://127.0.0.1:" + server.getAddress().getPort() + "/");
+        val base = "http://127.0.0.1:" + server.getAddress().getPort();
+        client = new WebLoginClient(base + "/v2/oauth/token", base + "/v2/oauth/revoke");
     }
 
     @AfterEach

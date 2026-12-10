@@ -82,7 +82,12 @@ public class AuthSwitchOperation implements Operation<AuthSwitchOperation.Switch
 
         ctx.console().println("Token for profile '" + target.unwrap() + "' has expired; opening browser to log in.");
 
-        return switch (login.apply(new LoginRequest(request.loginBaseUrl(), Optional.of(target), true, Optional.empty(), request.database()))) {
+        // Ask for what the expired login asked for, unless --database says otherwise.
+        val previous = config.lookupLoginGrant(target);
+        val resource = request.database().isPresent() ? Optional.<String>empty() : previous.flatMap(AstraConfig.LoginGrant::requestedResource);
+        val scope = previous.flatMap(AstraConfig.LoginGrant::requestedScope);
+
+        return switch (login.apply(new LoginRequest(request.loginBaseUrl(), Optional.of(target), true, resource, request.database(), scope))) {
             case LoginOperation.LoginSuccess s -> new Switched(target, true);
             case LoginOperation.LoginCancelled c -> new LoginCancelled(target);
             case LoginOperation.LoginError e -> new LoginFailed(target, e.message());

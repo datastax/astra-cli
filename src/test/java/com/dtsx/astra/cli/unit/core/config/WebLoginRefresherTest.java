@@ -13,10 +13,12 @@ import lombok.val;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Function;
 
 import static com.dtsx.astra.cli.core.output.ExitCode.INVALID_TOKEN;
@@ -32,23 +34,30 @@ public class WebLoginRefresherTest {
     @UseTestCtx(fs = "jimfs")
     private TestCliContext ctx;
 
+    private static final String TOKEN_ENDPOINT = "https://auth.example/session-service/v2/oauth/token";
+
     private final List<String> refreshCalls = new ArrayList<>();
-    private final List<AstraEnvironment> refreshEnvs = new ArrayList<>();
+    private final List<String> refreshEndpoints = new ArrayList<>();
     private Function<String, AccessToken> server = (_) -> new AccessToken(NEW_JWT, 900, "new-refresh");
 
     private AstraConfig configWithLoginExpiringAt(Instant expiresAt) {
-        return configWithLoginExpiringAt(expiresAt, AstraEnvironment.PROD);
+        val config = configWithoutGrantExpiringAt(expiresAt);
+        config.modify((c) -> c.setLoginGrant(WEB, new AstraConfig.LoginGrant(
+            Optional.empty(), Optional.empty(), Optional.empty(), List.of(),
+            "https://auth.example/session-service/v2/oauth/authorize", TOKEN_ENDPOINT, Optional.empty()
+        )));
+        return config;
     }
 
-    private AstraConfig configWithLoginExpiringAt(Instant expiresAt, AstraEnvironment env) {
+    private AstraConfig configWithoutGrantExpiringAt(Instant expiresAt) {
         val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
-        config.modify((c) -> c.createWebProfile(WEB, AstraToken.parse(OLD_JWT).getRight(), "old-refresh", expiresAt, env));
+        config.modify((c) -> c.createWebProfile(WEB, AstraToken.parse(OLD_JWT).getRight(), "old-refresh", expiresAt, AstraEnvironment.PROD));
         return config;
     }
 
     private WebLoginRefresher refresher() {
-        return new WebLoginRefresher(ctx.get(), (env, refreshToken) -> {
-            refreshEnvs.add(env);
+        return new WebLoginRefresher(ctx.get(), (tokenEndpoint, refreshToken) -> {
+            refreshEndpoints.add(tokenEndpoint);
             refreshCalls.add(refreshToken);
             return server.apply(refreshToken);
         }, Clock.fixed(NOW, ZoneOffset.UTC));
@@ -81,6 +90,7 @@ public class WebLoginRefresherTest {
         refresher().refreshIfNeeded(config, WEB);
 
         assertThat(refreshCalls).containsExactly("old-refresh");
+        assertThat(refreshEndpoints).containsExactly(TOKEN_ENDPOINT);
         assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(NEW_JWT);
         assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))).hasValue("new-refresh");
         assertThat(config.lookupWebLogin(WEB)).hasValueSatisfying(l -> assertThat(l.expiresAt()).isEqualTo(NOW.plusSeconds(900)));
@@ -132,6 +142,37 @@ public class WebLoginRefresherTest {
 
         assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(OLD_JWT);
         assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))).hasValue("old-refresh");
+    }
+
+    @Test
+    void a_larger_margin_renews_a_token_the_default_margin_would_leave_alone() {
+        val config = configWithLoginExpiringAt(NOW.plusSeconds(300));
+
+        refresher().refreshIfNeeded(config, WEB);
+        assertThat(refreshCalls).isEmpty();
+
+        refresher().refreshIfNeeded(config, WEB, Duration.ofMinutes(10));
+        assertThat(refreshCalls).containsExactly("old-refresh");
+    }
+
+    @Test
+    void a_login_without_a_stored_token_endpoint_is_not_sent_anywhere_and_keeps_a_valid_token() {
+        val config = configWithoutGrantExpiringAt(NOW.plusSeconds(30));
+
+        refresher().refreshIfNeeded(config, WEB);
+
+        assertThat(refreshCalls).isEmpty();
+        assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(OLD_JWT);
+    }
+
+    @Test
+    void an_expired_login_without_a_stored_token_endpoint_tells_the_user_to_log_in_again() {
+        val config = configWithoutGrantExpiringAt(NOW.minusSeconds(5));
+
+        assertThatThrownBy(() -> refresher().refreshIfNeeded(config, WEB))
+            .isInstanceOf(AstraCliException.class)
+            .hasMessageContaining("has expired");
+        assertThat(refreshCalls).isEmpty();
     }
 
     @Test

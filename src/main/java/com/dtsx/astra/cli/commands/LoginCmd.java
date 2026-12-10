@@ -88,13 +88,6 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
     public Optional<String> $scope = Optional.empty();
 
     @Option(
-        names = { "--role" },
-        description = "Role to request, sent as the 'role' authorize parameter. Only sent when given.",
-        paramLabel = "ROLE"
-    )
-    public Optional<String> $role = Optional.empty();
-
-    @Option(
         names = { "--login-url" },
         description = "Override the Astra login URL (for internal/testing use).",
         paramLabel = "URL",
@@ -113,7 +106,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Override
     protected Operation<LoginResult> mkOperation() {
-        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database, $scope, $role, $mcp));
+        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database, $scope, $mcp));
     }
 
     private OutputHuman handleSuccess(LoginOperation.LoginSuccess s) {

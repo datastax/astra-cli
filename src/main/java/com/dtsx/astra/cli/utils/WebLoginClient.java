@@ -37,11 +37,7 @@ public class WebLoginClient {
     private final @Nullable String revokeUrl;
     private final HttpClient client;
 
-    public WebLoginClient(String baseUrl) {
-        this(baseUrl.replaceAll("/+$", "") + "/v2/oauth/token", baseUrl.replaceAll("/+$", "") + "/v2/oauth/revoke");
-    }
-
-    /** {@code revokeUrl} is null when the authorization server does not advertise a revocation endpoint. */
+    /** Both URLs come from the authorization server's metadata. {@code revokeUrl} is null when it does not advertise a revocation endpoint. */
     public WebLoginClient(String tokenUrl, @Nullable String revokeUrl) {
         this.tokenUrl = tokenUrl;
         this.revokeUrl = revokeUrl;

@@ -3,7 +3,6 @@ package com.dtsx.astra.cli.commands;
 import com.dtsx.astra.cli.commands.config.AbstractConfigCmd;
 import com.dtsx.astra.cli.core.CliConstants.$Profile;
 import com.dtsx.astra.cli.core.completions.impls.AvailableProfilesCompletion;
-import com.dtsx.astra.cli.core.config.WebLoginRefresher;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.help.Example;
@@ -55,26 +54,33 @@ public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
     @Override
     public final OutputAll execute(Supplier<LogoutResult> result) {
         return switch (result.get()) {
-            case LoggedOut(var removed, var revoked) -> handleLoggedOut(removed, revoked);
+            case LoggedOut(var removed, var revocation) -> handleLoggedOut(removed, revocation);
             case ProfileNotFound(var name) -> throwProfileNotFound(name);
             case NotABrowserLogin(var name) -> throwNotABrowserLogin(name);
         };
     }
 
-    private OutputAll handleLoggedOut(List<ProfileName> removed, boolean revoked) {
+    private OutputAll handleLoggedOut(List<ProfileName> removed, Revocation revocation) {
         val names = removed.stream().map(ctx::highlight).collect(Collectors.joining(", "));
+        val noun = removed.size() == 1 ? "profile" : "profiles";
 
-        val message = (revoked)
-            ? "Logged out. Removed %s %s.".formatted(removed.size() == 1 ? "profile" : "profiles", names)
-            : """
+        val message = switch (revocation) {
+            case REVOKED -> "Logged out. Revoked the login on the server and removed %s %s.".formatted(noun, names);
+            case FAILED -> """
               Removed %s %s from this machine, but the login could not be revoked on the server.
 
               Its token stays valid until it expires.
-            """.formatted(removed.size() == 1 ? "profile" : "profiles", names);
+            """.formatted(noun, names);
+            case NOT_ATTEMPTED -> """
+              Removed %s %s from this machine. The login was not revoked on the server because no revocation endpoint is stored for it.
+
+              Its token stays valid until it expires.
+            """.formatted(noun, names);
+        };
 
         return OutputAll.response(message, sequencedMapOf(
             "removedProfiles", removed.stream().map(ProfileName::unwrap).toList(),
-            "revokedOnServer", revoked
+            "revokedOnServer", revocation == Revocation.REVOKED
         ));
     }
 
@@ -101,9 +107,9 @@ public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
         return new LogoutOperation(
             config(false),
             $profileName.orElse(ProfileName.DEFAULT),
-            (env, token) -> {
+            (grant, token) -> {
                 try {
-                    new WebLoginClient(WebLoginRefresher.defaultSessionBaseUrl()).revoke(token, CLIENT_ID);
+                    new WebLoginClient(grant.tokenEndpoint(), grant.revokeEndpoint().orElse(null)).revoke(token, CLIENT_ID);
                     ctx.log().debug("Logout: the server revoked the login");
                 } catch (AstraCliException e) {
                     ctx.log().debug("Logout: the server could not revoke the login: ", e.getMessage());

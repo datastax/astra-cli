@@ -5,7 +5,9 @@ import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LogoutOperation;
+import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
 import com.dtsx.astra.cli.operations.LogoutOperation.LoggedOut;
+import com.dtsx.astra.cli.operations.LogoutOperation.Revocation;
 import com.dtsx.astra.cli.operations.LogoutOperation.NotABrowserLogin;
 import com.dtsx.astra.cli.operations.LogoutOperation.ProfileNotFound;
 import com.dtsx.astra.cli.operations.config.ConfigGetOperation;
@@ -35,15 +37,17 @@ public class LogoutOperationTest {
     @UseTestCtx(fs = "jimfs")
     private TestCliContext ctx;
 
+    private static final String REVOKE_ENDPOINT = "https://auth.example/session-service/v2/oauth/revoke";
+
     private final List<String> revoked = new ArrayList<>();
-    private final List<AstraEnvironment> revokedEnvs = new ArrayList<>();
+    private final List<String> revokedEndpoints = new ArrayList<>();
     private boolean serverDown = false;
 
-    private final BiConsumer<AstraEnvironment, String> revokeCall = (env, token) -> {
+    private final BiConsumer<LoginGrant, String> revokeCall = (grant, token) -> {
         if (serverDown) {
             throw new AstraCliException(IO_ISSUE, "down");
         }
-        revokedEnvs.add(env);
+        revokedEndpoints.add(grant.revokeEndpoint().orElseThrow());
         revoked.add(token);
     };
 
@@ -52,19 +56,39 @@ public class LogoutOperationTest {
     }
 
     private void webLogin(AstraConfig config, String name, String refresh, AstraEnvironment env) {
+        webLoginWithoutGrant(config, name, refresh, env);
+        config.modify((c) -> c.setLoginGrant(ProfileName.mkUnsafe(name), new LoginGrant(
+            Optional.empty(), Optional.empty(), Optional.empty(), List.of(),
+            "https://auth.example/session-service/v2/oauth/authorize", "https://auth.example/session-service/v2/oauth/token", Optional.of(REVOKE_ENDPOINT)
+        )));
+    }
+
+    private void webLoginWithoutGrant(AstraConfig config, String name, String refresh, AstraEnvironment env) {
         config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe(name), AstraToken.parse(JWT).getRight(), refresh, EXPIRES_AT, env));
     }
 
     @Test
-    void revokes_the_refresh_token_then_removes_the_profile() {
+    void revokes_the_refresh_token_at_the_stored_endpoint_then_removes_the_profile() {
         val config = config();
         webLogin(config, "web", "the-refresh", AstraEnvironment.DEV);
 
         val result = new LogoutOperation(config, WEB, revokeCall).execute();
 
-        assertThat(result).isEqualTo(new LoggedOut(List.of(WEB), true));
+        assertThat(result).isEqualTo(new LoggedOut(List.of(WEB), Revocation.REVOKED));
         assertThat(revoked).containsExactly("the-refresh");
-        assertThat(revokedEnvs).containsExactly(AstraEnvironment.DEV);
+        assertThat(revokedEndpoints).containsExactly(REVOKE_ENDPOINT);
+        assertThat(config.profiles()).isEmpty();
+    }
+
+    @Test
+    void does_not_call_any_server_when_no_revocation_endpoint_is_stored_and_says_so() {
+        val config = config();
+        webLoginWithoutGrant(config, "web", "the-refresh", AstraEnvironment.PROD);
+
+        val result = new LogoutOperation(config, WEB, revokeCall).execute();
+
+        assertThat(result).isEqualTo(new LoggedOut(List.of(WEB), Revocation.NOT_ATTEMPTED));
+        assertThat(revoked).isEmpty();
         assertThat(config.profiles()).isEmpty();
     }
 
@@ -104,7 +128,7 @@ public class LogoutOperationTest {
 
         val result = new LogoutOperation(config, WEB, revokeCall).execute();
 
-        assertThat(result).isEqualTo(new LoggedOut(List.of(WEB), false));
+        assertThat(result).isEqualTo(new LoggedOut(List.of(WEB), Revocation.FAILED));
         assertThat(config.profiles()).isEmpty();
     }
 

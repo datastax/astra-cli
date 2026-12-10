@@ -156,6 +156,41 @@ public class AuthSwitchCmdTest {
     }
 
     @Test
+    void the_browser_login_asks_for_the_scope_and_resource_the_expired_login_asked_for() {
+        createProfiles(STAGING, EXPIRED_JWT);
+        AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx -> modCtx.setLoginGrant(STAGING, new AstraConfig.LoginGrant(
+            Optional.of("astra:db:read"), Optional.of("https://db.example"), Optional.empty(), List.of(),
+            "https://auth.example/authorize", "https://auth.example/token", Optional.empty()
+        )));
+        val login = new FakeLogin(new LoginSuccess(STAGING, true));
+
+        runSwitch(Optional.of(STAGING), login);
+
+        assertThat(login.requests).singleElement().satisfies(r -> {
+            assertThat(r.scope()).contains("astra:db:read");
+            assertThat(r.resource()).contains("https://db.example");
+        });
+    }
+
+    @Test
+    void a_database_given_on_the_command_line_replaces_the_stored_resource() {
+        createProfiles(STAGING, EXPIRED_JWT);
+        AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx -> modCtx.setLoginGrant(STAGING, new AstraConfig.LoginGrant(
+            Optional.empty(), Optional.of("https://old-db.example"), Optional.empty(), List.of(),
+            "https://auth.example/authorize", "https://auth.example/token", Optional.empty()
+        )));
+        val login = new FakeLogin(new LoginSuccess(STAGING, true));
+        val db = "https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com";
+
+        new AuthSwitchOperation(ctx.get(), new SwitchRequest(Optional.empty(), Optional.of(STAGING), Optional.of(db)), login).execute();
+
+        assertThat(login.requests).singleElement().satisfies(r -> {
+            assertThat(r.resource()).isEmpty();
+            assertThat(r.database()).contains(db);
+        });
+    }
+
+    @Test
     void runs_the_browser_login_for_an_expired_default_profile() {
         createProfiles(DEFAULT, EXPIRED_JWT);
         val login = new FakeLogin(new LoginSuccess(DEFAULT, true));

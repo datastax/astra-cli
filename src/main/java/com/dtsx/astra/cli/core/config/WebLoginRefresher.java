@@ -6,7 +6,6 @@ import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.utils.WebLoginClient;
 import com.dtsx.astra.cli.utils.WebLoginClient.AccessToken;
-import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.RequiredArgsConstructor;
 import lombok.val;
 
@@ -16,7 +15,6 @@ import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
-import java.util.Optional;
 import java.util.function.BiFunction;
 
 import static com.dtsx.astra.cli.core.output.ExitCode.INVALID_TOKEN;
@@ -26,35 +24,39 @@ import static com.dtsx.astra.cli.core.output.ExitCode.IO_ISSUE;
  * Renews the access token of an OAuth login profile shortly before it expires.
  * <p>
  * Serializes refreshes across processes using a file lock to ensure only one process updates the stored tokens at a time.
+ * <p>
+ * The token endpoint is the one stored with the profile's login grant. The refresh request carries no {@code scope} or
+ * {@code resource}: the session-service re-issues the scope recorded at login and ignores both on refresh.
  */
 @RequiredArgsConstructor
 public class WebLoginRefresher {
     public static final String CLIENT_ID = "astra-cli";
-    private static final String DEFAULT_LOGIN_URL = "https://astra.datastax.com/v1/login";
 
     /** Time buffer before token expiry to trigger a proactive refresh. */
-    static final Duration REFRESH_MARGIN = Duration.ofSeconds(60);
+    public static final Duration REFRESH_MARGIN = Duration.ofSeconds(60);
 
     private final CliContext ctx;
-    private final BiFunction<AstraEnvironment, String, AccessToken> refreshCall;
-    private final Clock clock;
 
-    public static String defaultSessionBaseUrl() {
-        val configured = Optional.ofNullable(System.getenv("ASTRA_LOGIN_URL")).orElse(DEFAULT_LOGIN_URL);
-        return configured.replaceFirst("/v?[0-9]+/.*$", "");
-    }
+    /** Called with the stored token endpoint and the refresh token. */
+    private final BiFunction<String, String, AccessToken> refreshCall;
+    private final Clock clock;
 
     public static WebLoginRefresher forContext(CliContext ctx) {
         return new WebLoginRefresher(
             ctx,
-            (env, refreshToken) -> new WebLoginClient(defaultSessionBaseUrl()).refresh(refreshToken, CLIENT_ID),
+            (tokenEndpoint, refreshToken) -> new WebLoginClient(tokenEndpoint, null).refresh(refreshToken, CLIENT_ID),
             Clock.systemUTC()
         );
     }
 
     /** Does nothing unless the profile came from a browser login and its access token is (about to be) expired. */
     public void refreshIfNeeded(AstraConfig config, ProfileName profileName) {
-        if (!isDue(config, profileName)) {
+        refreshIfNeeded(config, profileName, REFRESH_MARGIN);
+    }
+
+    /** Like {@link #refreshIfNeeded(AstraConfig, ProfileName)}, but renews any token with less than {@code minRemaining} left. */
+    public void refreshIfNeeded(AstraConfig config, ProfileName profileName, Duration minRemaining) {
+        if (!isDue(config, profileName, minRemaining)) {
             return;
         }
 
@@ -65,7 +67,7 @@ public class WebLoginRefresher {
         try (val channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE); val ignored = channel.lock()) {
             config.reload();
 
-            if (isDue(config, profileName)) {
+            if (isDue(config, profileName, minRemaining)) {
                 refresh(config, profileName);
             } else {
                 ctx.log().debug("Web login: profile ", profileName.unwrap(), " was already renewed by another process");
@@ -75,20 +77,22 @@ public class WebLoginRefresher {
         }
     }
 
-    private boolean isDue(AstraConfig config, ProfileName profileName) {
+    private boolean isDue(AstraConfig config, ProfileName profileName, Duration minRemaining) {
         return config.lookupWebLogin(profileName)
-            .filter((login) -> !clock.instant().isBefore(login.expiresAt().minus(REFRESH_MARGIN)))
+            .filter((login) -> !clock.instant().isBefore(login.expiresAt().minus(minRemaining)))
             .isPresent();
     }
 
     private void refresh(AstraConfig config, ProfileName profileName) {
         val login = config.lookupWebLogin(profileName).orElseThrow();
-        val env = config.lookupProfile(profileName).orElseThrow().env();
         val stillValid = clock.instant().isBefore(login.expiresAt());
 
         final AccessToken renewed;
         try {
-            renewed = refreshCall.apply(env, login.refreshToken());
+            val grant = config.lookupLoginGrant(profileName)
+                .orElseThrow(() -> new AstraCliException(INVALID_TOKEN, "No token endpoint is stored for this login."));
+
+            renewed = refreshCall.apply(grant.tokenEndpoint(), login.refreshToken());
         } catch (AstraCliException e) {
             ctx.log().debug("Web login: could not renew the access token for profile ", profileName.unwrap(), " (current token still valid: ", String.valueOf(stillValid), "): ", e.getMessage());
 

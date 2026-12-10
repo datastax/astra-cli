@@ -108,7 +108,7 @@ public class LoginOperation implements Operation<LoginResult> {
      * {@code resource} overrides the one derived from the {@code database} endpoint, which is the database URL, or its MCP URL
      * with {@code mcp}; with neither, no resource is sent.
      * {@code scope} is the space-delimited scope to request; when empty no {@code scope} is sent and the role picked on the consent page decides.
-     * {@code role} is sent as the {@code role} authorize parameter when given.
+     * There is no role option: the session-service reads no role on authorize, the role is picked on the consent page.
      */
     public record LoginRequest(
         Optional<String> loginBaseUrl,
@@ -117,11 +117,10 @@ public class LoginOperation implements Operation<LoginResult> {
         Optional<String> resource,
         Optional<String> database,
         Optional<String> scope,
-        Optional<String> role,
         boolean mcp
     ) {
         public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> resource, Optional<String> database, Optional<String> scope) {
-            this(loginBaseUrl, profileName, setAsDefault, resource, database, scope, Optional.empty(), false);
+            this(loginBaseUrl, profileName, setAsDefault, resource, database, scope, false);
         }
 
         public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> resource, Optional<String> database) {
@@ -160,10 +159,6 @@ public class LoginOperation implements Operation<LoginResult> {
             .map(s -> String.join(" ", s.trim().split("\\s+")))
             .filter(s -> !s.isEmpty());
 
-        val role = request.role()
-            .map(String::trim)
-            .filter(s -> !s.isEmpty());
-
         val profileName = request.profileName().orElse(ProfileName.mkUnsafe("default"));
         val existing = AstraConfig.readAstraConfigFile(ctx, null, true).lookupProfile(profileName);
         if (existing.isPresent() && !existing.get().isSessionToken()) {
@@ -173,7 +168,7 @@ public class LoginOperation implements Operation<LoginResult> {
 
         val sessionBase = sessionBase();
         ctx.log().debug("Login: profile=", profileName.unwrap(), " session-service=", sessionBase,
-            " resource=", resource.orElse("<none>"), " scope=", scope.orElse("<none>"), " role=", role.orElse("<none>"));
+            " resource=", resource.orElse("<none>"), " scope=", scope.orElse("<none>"));
 
         final Discovery discovery;
         try {
@@ -259,11 +254,10 @@ public class LoginOperation implements Operation<LoginResult> {
                 + "&code_challenge=" + enc(codeChallenge)
                 + "&code_challenge_method=S256"
                 + scope.map(s -> "&scope=" + enc(s)).orElse("")
-                + role.map(r -> "&role=" + enc(r)).orElse("")
                 + resource.map(r -> "&resource=" + enc(r)).orElse("");
 
             ctx.log().debug("Login: authorize request redirect_uri=", redirectUri, " scope=", scope.orElse("<none>"),
-                " role=", role.orElse("<none>"), " resource=", resource.orElse("<none>"), " code_challenge_method=S256");
+                " resource=", resource.orElse("<none>"), " code_challenge_method=S256");
 
             val probeError = probeAuthorize(authorizeUrl);
             if (probeError.isPresent()) {
