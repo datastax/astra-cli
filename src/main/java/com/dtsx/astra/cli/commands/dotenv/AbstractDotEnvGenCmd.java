@@ -73,6 +73,11 @@ public abstract class AbstractDotEnvGenCmd extends AbstractDbCmd<DotEnvResult> {
     protected abstract boolean isPrint();
 
     @Override
+    protected boolean requiresAstraCsToken() {
+        return true;
+    }
+
+    @Override
     @MustBeInvokedByOverriders
     public void prelude() {
         super.prelude();

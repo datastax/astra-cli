@@ -77,6 +77,11 @@ public abstract class CqlshStartImpl extends AbstractCqlshExecCmd {
     protected abstract Optional<ExecSource> execSource();
 
     @Override
+    protected boolean requiresAstraCsToken() {
+        return true;
+    }
+
+    @Override
     protected void prelude() {
         super.prelude();
 

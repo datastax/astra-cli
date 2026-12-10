@@ -29,6 +29,10 @@ public abstract class TokenGetImpl extends AbstractTokenCmd<AstraToken> {
     public final OutputAll execute(Supplier<AstraToken> token) {
         val unsafeToken = token.get().unsafeUnwrap();
 
+        if (profile().isSessionToken() && ctx.outputIsHuman()) {
+            ctx.log().info("This token is a short-lived JWT from your login, not an AstraCS token.");
+        }
+
         if ($copyToClipboard) {
             ShellUtils.copyToClipboard(ctx, unsafeToken);
             return OutputAll.response("Successfully copied token to clipboard");

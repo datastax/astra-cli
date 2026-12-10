@@ -1,0 +1,13 @@
+---- meta ----
+command: astra config list
+exit_code: 0
+---- output ----
+stderr: [INFO] Profiles holding a short-lived login token (JWT), not an AstraCS token: work
+stdout: ┌──────┬────────────────┐
+stdout: │ env  │ configuration  │
+stdout: ├──────┼────────────────┤
+stdout: │ DEV  │ work           │
+stdout: │ DEV  │ prod           │
+stdout: │ DEV  │ staging        │
+stdout: └──────┴────────────────┘
+---- end ----

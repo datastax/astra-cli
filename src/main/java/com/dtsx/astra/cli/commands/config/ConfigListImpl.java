@@ -2,6 +2,7 @@ package com.dtsx.astra.cli.commands.config;
 
 import com.dtsx.astra.cli.core.CliConstants.$Env;
 import com.dtsx.astra.cli.core.completions.impls.AstraEnvCompletion;
+import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.output.formats.OutputAll;
 import com.dtsx.astra.cli.core.output.formats.OutputHuman;
 import com.dtsx.astra.cli.core.output.table.ShellTable;
@@ -39,6 +40,16 @@ public abstract class ConfigListImpl extends AbstractConfigCmd<ListConfigResult>
     @Override
     public final OutputHuman executeHuman(Supplier<ListConfigResult> result) {
         val res = result.get();
+
+        val sessionProfiles = config(false).profiles().stream()
+            .filter(Profile::isSessionToken)
+            .map(p -> p.nameOrDefault().unwrap())
+            .filter(n -> res.profiles().stream().anyMatch(p -> p.name().equals(n)))
+            .toList();
+
+        if (!sessionProfiles.isEmpty()) {
+            ctx.log().info("Profiles holding a short-lived login token (JWT), not an AstraCS token: " + String.join(", ", sessionProfiles));
+        }
 
         val profilesWithoutDefault = res.profiles().stream()
             .filter(p -> !p.name().equals("default"))

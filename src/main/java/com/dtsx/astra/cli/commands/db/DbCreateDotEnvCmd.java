@@ -125,6 +125,11 @@ public class DbCreateDotEnvCmd extends AbstractPromptForDbCmd<CreateDotEnvResult
     }
 
     @Override
+    protected boolean requiresAstraCsToken() {
+        return true;
+    }
+
+    @Override
     protected final OutputAll execute(Supplier<CreateDotEnvResult> result) {
         ctx.log().warn("@'!astra db create-dotenv!@ is deprecated");
         ctx.log().warn("Use the new commands under @'!astra dotenv!@ instead");

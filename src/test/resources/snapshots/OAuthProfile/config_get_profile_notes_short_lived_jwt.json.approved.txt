@@ -1,0 +1,20 @@
+---- meta ----
+command: astra config get work -o json
+exit_code: 0
+---- output ----
+stdout: {
+stdout:   "code" : "OK",
+stdout:   "data" : {
+stdout:     "name" : "work",
+stdout:     "attributes" : [ {
+stdout:       "key" : "ASTRA_SESSION_TOKEN",
+stdout:       "unwrap" : "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJvYXV0aC11c2VyIn0.c2lnbmF0dXJl",
+stdout:       "comments" : [ ]
+stdout:     }, {
+stdout:       "key" : "ASTRA_ENV",
+stdout:       "unwrap" : "DEV",
+stdout:       "comments" : [ ]
+stdout:     } ]
+stdout:   }
+stdout: }
+---- end ----

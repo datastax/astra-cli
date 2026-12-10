@@ -1,0 +1,11 @@
+---- meta ----
+command: astra db cqlsh start two_regions_db
+exit_code: 2
+---- output ----
+stderr: Error: 'astra db cqlsh start' needs an AstraCS token, but profile 'work' holds a short-lived login token (JWT).
+stderr: 
+stderr: No profile in your .astrarc file holds an AstraCS token.
+stderr: 
+stderr: # Create a profile with an AstraCS token:
+stderr: $ astra config create <name> --token <token> [--env <env>]
+---- end ----

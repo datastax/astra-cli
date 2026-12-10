@@ -3,6 +3,7 @@ package com.dtsx.astra.cli.commands.config;
 import com.dtsx.astra.cli.core.CliConstants.$Profile;
 import com.dtsx.astra.cli.core.completions.impls.AvailableProfilesCompletion;
 import com.dtsx.astra.cli.core.completions.impls.ProfileKeysCompletion;
+import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.datatypes.NEList;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
@@ -75,7 +76,12 @@ public class ConfigGetCmd extends AbstractConfigCmd<GetConfigResult> {
     @Override
     public final OutputAll execute(Supplier<GetConfigResult> result) {
         return switch (result.get()) {
-            case SpecificKeyValue(var value) -> OutputAll.serializeValue(value);
+            case SpecificKeyValue(var value) -> {
+                if ($key.filter(AstraConfig.SESSION_TOKEN_KEY::equalsIgnoreCase).isPresent()) {
+                    noteShortLivedToken();
+                }
+                yield OutputAll.serializeValue(value);
+            }
             case ProfileSection(var section) -> OutputAll.instance(
                 () -> renderHuman(section),
                 () -> renderJson(section),
@@ -87,7 +93,16 @@ public class ConfigGetCmd extends AbstractConfigCmd<GetConfigResult> {
     }
 
     private OutputHuman renderHuman(IniSection section) {
+        if (section.pairs().stream().anyMatch(p -> p.key().equals(AstraConfig.SESSION_TOKEN_KEY))) {
+            noteShortLivedToken();
+        }
         return OutputHuman.response(section.render(ctx.colors()));
+    }
+
+    private void noteShortLivedToken() {
+        if (ctx.outputIsHuman()) {
+            ctx.log().info("The " + AstraConfig.SESSION_TOKEN_KEY + " value is a short-lived JWT from your login, not an AstraCS token.");
+        }
     }
 
     private OutputJson renderJson(IniSection section) {

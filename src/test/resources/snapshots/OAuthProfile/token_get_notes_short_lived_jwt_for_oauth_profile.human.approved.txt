@@ -1,0 +1,7 @@
+---- meta ----
+command: astra token get
+exit_code: 0
+---- output ----
+stderr: [INFO] This token is a short-lived JWT from your login, not an AstraCS token.
+stdout: eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJvYXV0aC11c2VyIn0.c2lnbmF0dXJl
+---- end ----

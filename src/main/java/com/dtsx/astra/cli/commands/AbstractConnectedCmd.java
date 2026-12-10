@@ -19,12 +19,14 @@ import org.jetbrains.annotations.MustBeInvokedByOverriders;
 import org.jetbrains.annotations.Nullable;
 import picocli.CommandLine.ArgGroup;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
 import static com.dtsx.astra.cli.core.output.ExitCode.INVALID_TOKEN;
 import static com.dtsx.astra.cli.core.output.ExitCode.PARSE_ISSUE;
 import static com.dtsx.astra.cli.core.output.ExitCode.PROFILE_NOT_FOUND;
@@ -49,9 +51,56 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
         super.prelude();
         $connOpts = mergeConnectionOptions();
 
+        failIfAstraCsTokenRequired();
+
         if (!ctx.properties().disableBetaWarnings() && profile().env().isLocal()) {
             ctx.log().warn("Local environments are still in beta and may change without notice.");
         }
+    }
+
+    protected boolean requiresAstraCsToken() {
+        return false;
+    }
+
+    private void failIfAstraCsTokenRequired() {
+        if (!requiresAstraCsToken() || !profile().isSessionToken()) {
+            return;
+        }
+
+        val names = astraCsProfileNames();
+
+        val profilesMsg = (names.isEmpty())
+            ? "No profile in your .astrarc file holds an AstraCS token."
+            : "Profiles in your .astrarc file that hold an AstraCS token:\n" + names.stream().map(n -> "  - " + ctx.highlight(n)).reduce((a, b) -> a + "\n" + b).orElseThrow();
+
+        val hint = (names.isEmpty())
+            ? new Hint("Create a profile with an AstraCS token:", "${cli.name} config create <name> --token <token> [--env <env>]")
+            : new Hint("Switch to a profile with an AstraCS token:", "${cli.name} auth-switch --profile " + names.getFirst());
+
+        throw new AstraCliException(ILLEGAL_OPERATION, """
+          @|bold,red Error: '%s' needs an AstraCS token, but profile '%s' holds a short-lived login token (JWT).|@
+
+          %s
+        """.formatted(
+            spec.qualifiedName(" "),
+            profile().nameOrDefault().unwrap(),
+            profilesMsg
+        ), List.of(hint));
+    }
+
+    private List<String> astraCsProfileNames() {
+        val path = (profileContext().source() instanceof CustomFile(var p, _))
+            ? p
+            : AstraConfig.resolveDefaultAstraConfigFile(ctx);
+
+        if (!Files.exists(path)) {
+            return List.of();
+        }
+
+        return AstraConfig.readAstraConfigFile(ctx, path, false).profiles().stream()
+            .filter(p -> p.tokenKind() == Profile.TokenKind.ASTRA_CS)
+            .map(p -> p.nameOrDefault().unwrap())
+            .toList();
     }
 
     private ConnectionOptions mergeConnectionOptions() {
