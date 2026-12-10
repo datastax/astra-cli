@@ -426,6 +426,25 @@ public class AstraConfig {
             }}));
         }
 
+        /** Sets (or replaces) a single key in an existing profile's section, leaving its other keys alone. */
+        public void setProfileKey(ProfileName profileName, String key, String value) {
+            iniTransforms.add(ini -> {
+                val nodes = ini.nodes();
+
+                for (int i = 0; i < nodes.size(); i++) {
+                    if (!(nodes.get(i) instanceof IniSection section) || !section.name().equals(profileName.unwrap())) {
+                        continue;
+                    }
+
+                    val pairs = new ArrayList<>(section.pairs().stream()
+                        .filter(p -> !p.key().equals(key))
+                        .toList());
+                    pairs.add(new IniKVPair(List.of(), key, value));
+                    nodes.set(i, new IniSection(section.name(), pairs));
+                }
+            });
+        }
+
         public void setDefault(ProfileName src) {
             copyProfile(src, DEFAULT);
         }

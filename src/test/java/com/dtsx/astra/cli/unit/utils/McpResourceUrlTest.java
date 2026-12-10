@@ -14,17 +14,17 @@ public class McpResourceUrlTest {
     @Test
     void derives_the_mcp_url_for_each_environment() {
         assertThat(McpResourceUrl.fromDatabaseEndpoint("https://" + DB + ".apps.astra.datastax.com"))
-            .isEqualTo("https://" + DB + ".apps.astra.datastax.com/v1/mcp");
+            .isEqualTo("https://" + DB + ".apps.astra.datastax.com/api/json/v1/mcp");
         assertThat(McpResourceUrl.fromDatabaseEndpoint("https://" + DB + ".apps.astra-dev.datastax.com"))
-            .isEqualTo("https://" + DB + ".apps.astra-dev.datastax.com/v1/mcp");
+            .isEqualTo("https://" + DB + ".apps.astra-dev.datastax.com/api/json/v1/mcp");
         assertThat(McpResourceUrl.fromDatabaseEndpoint("https://" + DB + ".apps.astra-test.datastax.com"))
-            .isEqualTo("https://" + DB + ".apps.astra-test.datastax.com/v1/mcp");
+            .isEqualTo("https://" + DB + ".apps.astra-test.datastax.com/api/json/v1/mcp");
     }
 
     @Test
     void ignores_surrounding_whitespace_path_query_and_host_case() {
         assertThat(McpResourceUrl.fromDatabaseEndpoint(" https://" + DB.toUpperCase() + ".apps.astra.datastax.com/api/json/v1/ks?x=1 "))
-            .isEqualTo("https://" + DB + ".apps.astra.datastax.com/v1/mcp");
+            .isEqualTo("https://" + DB + ".apps.astra.datastax.com/api/json/v1/mcp");
     }
 
     @Test

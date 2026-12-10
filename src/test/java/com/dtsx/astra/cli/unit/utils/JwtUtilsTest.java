@@ -30,6 +30,20 @@ public class JwtUtilsTest {
     }
 
     @Test
+    void audiences_reads_a_string_or_an_array_aud() {
+        assertThat(JwtUtils.audiences(jwtWithPayload("{\"aud\":\"https://a/mcp\"}"))).containsExactly("https://a/mcp");
+        assertThat(JwtUtils.audiences(jwtWithPayload("{\"aud\":[\"https://a/mcp\",\"https://b\"]}"))).containsExactly("https://a/mcp", "https://b");
+    }
+
+    @Test
+    void audiences_is_empty_when_there_is_nothing_readable() {
+        assertThat(JwtUtils.audiences(jwtWithPayload("{\"sub\":\"u\"}"))).isEmpty();
+        assertThat(JwtUtils.audiences(jwtWithPayload("{\"aud\":5}"))).isEmpty();
+        assertThat(JwtUtils.audiences("eyJhbGciOiJSUzI1NiJ9.not-base64!.sig")).isEmpty();
+        assertThat(JwtUtils.audiences("AstraCS:abcdefghijklmnopqrstuvwx:0123456789")).isEmpty();
+    }
+
+    @Test
     void tokens_without_a_readable_exp_are_never_considered_expired() {
         assertThat(JwtUtils.isExpired(jwtWithPayload("{\"sub\":\"u\"}"), NOW)).isFalse();
         assertThat(JwtUtils.isExpired(jwtWithPayload("{\"exp\":\"soon\"}"), NOW)).isFalse();

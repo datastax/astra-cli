@@ -12,10 +12,10 @@ import java.util.regex.Pattern;
 
 /**
  * Derives the MCP server URL of an Astra database from its endpoint:
- * {@code https://<db-id>-<region>.apps.<astra domain>/v1/mcp}.
+ * {@code https://<db-id>-<region>.apps.<astra domain>/api/json/v1/mcp}.
  */
 public final class McpResourceUrl {
-    private static final String MCP_PATH = "/v1/mcp";
+    private static final String MCP_PATH = "/api/json/v1/mcp";
 
     private static final Pattern DB_ID_AND_REGION = Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9a-z-]+");
 

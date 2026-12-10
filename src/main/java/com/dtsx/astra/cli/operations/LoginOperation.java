@@ -9,6 +9,7 @@ import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
 import com.dtsx.astra.cli.utils.McpResourceUrl;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import lombok.RequiredArgsConstructor;
 import lombok.val;
@@ -52,7 +53,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @RequiredArgsConstructor
 public class LoginOperation implements Operation<LoginResult> {
-    private static final int TIMEOUT_SECONDS = 120;
+    private static final int TIMEOUT_SECONDS = 300;
     private static final String CALLBACK_PATH = "/callback";
     private static final String CLIENT_ID = "astra-cli";
     private static final String DISCOVERY_PATH = "/.well-known/oauth-authorization-server";
@@ -77,21 +78,46 @@ public class LoginOperation implements Operation<LoginResult> {
         </body></html>
         """;
 
+    private static final String FAILURE_HTML = """
+        <!doctype html>
+        <html><head><title>Astra CLI Login</title></head>
+        <body style="font-family:sans-serif;text-align:center;padding-top:80px">
+          <h2>✗ Login failed</h2>
+          <p>{{message}}</p>
+          <p>See the terminal for details.</p>
+        </body></html>
+        """;
+
+    private static final String NOT_COMPLETED_HTML = """
+        <!doctype html>
+        <html><head><title>Astra CLI Login</title></head>
+        <body style="font-family:sans-serif;text-align:center;padding-top:80px">
+          <h2>Login was not completed</h2>
+          <p>Return to the terminal for details.</p>
+        </body></html>
+        """;
+
     private final CliContext ctx;
     private final LoginRequest request;
 
     /**
      * {@code resource} overrides the one derived from the {@code database} endpoint; with neither, no resource is sent.
+     * {@code scope} is the space-delimited scope to request; when empty no {@code scope} is sent and the role picked on the consent page decides.
      */
     public record LoginRequest(
         Optional<String> loginBaseUrl,
         Optional<ProfileName> profileName,
         boolean setAsDefault,
         Optional<String> resource,
-        Optional<String> database
+        Optional<String> database,
+        Optional<String> scope
     ) {
+        public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> resource, Optional<String> database) {
+            this(loginBaseUrl, profileName, setAsDefault, resource, database, Optional.empty());
+        }
+
         public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault) {
-            this(loginBaseUrl, profileName, setAsDefault, Optional.empty(), Optional.empty());
+            this(loginBaseUrl, profileName, setAsDefault, Optional.empty(), Optional.empty(), Optional.empty());
         }
     }
 
@@ -114,6 +140,10 @@ public class LoginOperation implements Operation<LoginResult> {
             return new LoginError(e.getMessage());
         }
 
+        val scope = request.scope()
+            .map(s -> String.join(" ", s.trim().split("\\s+")))
+            .filter(s -> !s.isEmpty());
+
         val profileName = request.profileName().orElse(ProfileName.mkUnsafe("default"));
         val existing = AstraConfig.readAstraConfigFile(ctx, null, true).lookupProfile(profileName);
         if (existing.isPresent() && !existing.get().isSessionToken()) {
@@ -122,15 +152,28 @@ public class LoginOperation implements Operation<LoginResult> {
         }
 
         val sessionBase = sessionBase();
+        ctx.log().debug("Login: profile=", profileName.unwrap(), " session-service=", sessionBase,
+            " resource=", resource.orElse("<none>"), " scope=", scope.orElse("<none>"));
+
+        // TEMPORARY: dev session-service has no /.well-known/oauth-authorization-server yet and does not send `iss` on the callback.
+        // ASTRA_LOGIN_SKIP_DISCOVERY=1 uses the fixed /v2/oauth/* endpoints and skips the issuer check. Remove once discovery ships.
+        val skipDiscovery = "1".equals(System.getenv("ASTRA_LOGIN_SKIP_DISCOVERY"));
+
         final Discovery discovery;
         try {
-            discovery = fetchDiscovery(sessionBase);
+            discovery = skipDiscovery
+                ? new Discovery(sessionBase, sessionBase + "/v2/oauth/authorize", sessionBase + "/v2/oauth/token")
+                : fetchDiscovery(sessionBase);
         } catch (IOException | IllegalArgumentException e) {
+            ctx.log().debug("Login: discovery failed: ", e.getMessage());
             return new LoginError("Could not load the login server metadata from " + sessionBase + ": " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new LoginCancelled();
         }
+        ctx.log().debug("Login: discovery ok issuer=", discovery.issuer(),
+            " authorization_endpoint=", discovery.authorizationEndpoint(),
+            " token_endpoint=", discovery.tokenEndpoint());
 
         int port;
         try {
@@ -145,6 +188,8 @@ public class LoginOperation implements Operation<LoginResult> {
         val redirectUri = "http://127.0.0.1:" + port + CALLBACK_PATH;
 
         val callbackHolder = new AtomicReference<CallbackParams>();
+        // The first callback's browser request stays open until the final outcome is known, then gets the matching page.
+        val pendingExchange = new AtomicReference<HttpExchange>();
         val latch = new CountDownLatch(1);
 
         HttpServer server;
@@ -163,23 +208,22 @@ public class LoginOperation implements Operation<LoginResult> {
                 nonBlank(params.get("error_description")),
                 nonBlank(params.get("iss"))
             );
-
-            val ok = callback.error().isEmpty()
-                && callback.code().isPresent()
-                && callback.state().map(s -> constantTimeEquals(s, expectedState)).orElse(false);
-
-            val bytes = (ok ? SUCCESS_HTML : ERROR_HTML).getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
-            exchange.getResponseHeaders().set("Cache-Control", "no-store");
-            exchange.sendResponseHeaders(200, bytes.length);
-            try (val os = exchange.getResponseBody()) {
-                os.write(bytes);
-            }
+            // Never log the code or the state value, only whether they are present.
+            ctx.log().debug("Login: callback received code=", callback.code().isPresent() ? "present" : "absent",
+                " state=", callback.state().isPresent() ? "present" : "absent",
+                " iss=", callback.iss().orElse("<none>"),
+                " error=", callback.error().orElse("<none>"),
+                " error_description=", callback.errorDescription().orElse("<none>"));
 
             // Only the first callback counts; a stray request must not overwrite a valid one.
             if (callbackHolder.compareAndSet(null, callback)) {
+                // Leave the request open (no headers sent): the main thread answers it once the real outcome is known.
+                pendingExchange.set(exchange);
                 latch.countDown();
+                return;
             }
+
+            sendHtml(exchange, ERROR_HTML);
         });
 
         server.setExecutor(Executors.newSingleThreadExecutor(r -> {
@@ -189,6 +233,8 @@ public class LoginOperation implements Operation<LoginResult> {
         }));
         server.start();
 
+        // Stays null on every path that ends without a final outcome (timeout, interrupt, exception); the browser then gets the generic page.
+        LoginResult result = null;
         try {
             val authorizeUrl = discovery.authorizationEndpoint()
                 + "?response_type=code"
@@ -197,7 +243,11 @@ public class LoginOperation implements Operation<LoginResult> {
                 + "&state=" + enc(expectedState)
                 + "&code_challenge=" + enc(codeChallenge)
                 + "&code_challenge_method=S256"
+                + scope.map(s -> "&scope=" + enc(s)).orElse("")
                 + resource.map(r -> "&resource=" + enc(r)).orElse("");
+
+            ctx.log().debug("Login: authorize request redirect_uri=", redirectUri, " scope=", scope.orElse("<none>"),
+                " resource=", resource.orElse("<none>"), " code_challenge_method=S256");
 
             val probeError = probeAuthorize(authorizeUrl);
             if (probeError.isPresent()) {
@@ -220,17 +270,33 @@ public class LoginOperation implements Operation<LoginResult> {
             if (!latch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 return new LoginCancelled();
             }
+
+            result = completeLogin(callbackHolder.get(), discovery, skipDiscovery, expectedState, codeVerifier, redirectUri, resource, profileName, sessionBase);
+            return result;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new LoginCancelled();
         } finally {
+            // Answer the browser first: stop() would otherwise close the still-open connection.
+            respondToBrowser(pendingExchange.get(), result);
             server.stop(1);
         }
+    }
 
-        val callback = callbackHolder.get();
-
+    /** Everything that happens after the browser redirect arrives: validation, token exchange and saving the profile. */
+    private LoginResult completeLogin(
+        CallbackParams callback,
+        Discovery discovery,
+        boolean skipDiscovery,
+        String expectedState,
+        String codeVerifier,
+        String redirectUri,
+        Optional<String> resource,
+        ProfileName profileName,
+        String sessionBase
+    ) {
         // RFC 9207: check the issuer before trusting anything else in the response, including error parameters.
-        if (callback.iss().isEmpty() || !callback.iss().get().equals(discovery.issuer())) {
+        if (!skipDiscovery && (callback.iss().isEmpty() || !callback.iss().get().equals(discovery.issuer()))) {
             return new LoginError("Login response issuer did not match the authorization server (expected iss=" + discovery.issuer() + "); aborting.");
         }
 
@@ -356,7 +422,7 @@ public class LoginOperation implements Operation<LoginResult> {
      * Sends the authorize request without following redirects. A redirect means the server accepted the request and the
      * browser can take over. Anything else would leave the CLI waiting for a callback that never arrives.
      */
-    private static Optional<String> probeAuthorize(String authorizeUrl) {
+    private Optional<String> probeAuthorize(String authorizeUrl) {
         try {
             val httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
@@ -367,6 +433,9 @@ public class LoginOperation implements Operation<LoginResult> {
                 .GET()
                 .build();
             val httpResp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
+            // The Location host shows which session-service/portal deployment the browser will be sent to.
+            ctx.log().debug("Login: authorize probe HTTP ", String.valueOf(httpResp.statusCode()),
+                " location=", httpResp.headers().firstValue("Location").orElse("<none>"));
             if (httpResp.statusCode() >= 300 && httpResp.statusCode() < 400) {
                 return Optional.empty();
             }
@@ -399,6 +468,7 @@ public class LoginOperation implements Operation<LoginResult> {
             + "&redirect_uri=" + enc(redirectUri)
             + resource.map(r -> "&resource=" + enc(r)).orElse("");
 
+        ctx.log().debug("Login: POST ", tokenEndpoint, " grant_type=authorization_code resource=", resource.orElse("<none>"));
         try {
             val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
             val httpReq = HttpRequest.newBuilder()
@@ -409,6 +479,7 @@ public class LoginOperation implements Operation<LoginResult> {
                 .POST(HttpRequest.BodyPublishers.ofString(form))
                 .build();
             val httpResp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
+            ctx.log().debug("Login: token endpoint HTTP ", String.valueOf(httpResp.statusCode()));
 
             val mapper = new ObjectMapper();
             if (httpResp.statusCode() != 200) {
@@ -423,6 +494,7 @@ public class LoginOperation implements Operation<LoginResult> {
                 } catch (IOException ignored) {
                     // Non-JSON error body: the HTTP status is the best detail available and is reported below.
                 }
+                ctx.log().debug("Login: token exchange failed: ", detail);
                 return ExchangeOutcome.failure("Token exchange failed: " + detail);
             }
 
@@ -439,6 +511,11 @@ public class LoginOperation implements Operation<LoginResult> {
                 ? body.path("expires_in").asLong()
                 : null;
 
+            ctx.log().debug("Login: token response scope=", body.path("scope").asText("<not reported>"),
+                " expires_in=", String.valueOf(expiresIn),
+                " refresh_token=", refreshToken != null ? "present" : "absent");
+            logTokenClaims(accessToken);
+
             return ExchangeOutcome.ok(accessToken, refreshToken, expiresIn);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -452,6 +529,25 @@ public class LoginOperation implements Operation<LoginResult> {
     // Helpers
     // -----------------------------------------------------------------------------------------
 
+    /** Debug-logs the audience and scope claims of the access token. Never logs the token or identity claims. */
+    private void logTokenClaims(String jwt) {
+        try {
+            val parts = jwt.split("\\.");
+            if (parts.length < 2) {
+                ctx.log().debug("Login: access token is not a JWT, claims not inspected");
+                return;
+            }
+            val claims = new ObjectMapper().readTree(Base64.getUrlDecoder().decode(parts[1]));
+            ctx.log().debug("Login: token claims iss=", claims.path("iss").asText("<none>"),
+                " aud=", claims.path("aud").toString(),
+                " scope=", claims.path("scope").asText("<none>"),
+                " scp=", claims.path("scp").isMissingNode() ? "<none>" : claims.path("scp").toString(),
+                " exp=", claims.path("exp").asText("<none>"));
+        } catch (Exception e) {
+            ctx.log().debug("Login: could not decode the access token claims: ", e.getMessage());
+        }
+    }
+
     /**
      * Session-service base URL. {@code --login-url} / {@code ASTRA_LOGIN_URL} historically point at
      * {@code .../v1/login}; strip the versioned path so we can address the discovery document. A trailing slash
@@ -462,6 +558,54 @@ public class LoginOperation implements Operation<LoginResult> {
             .or(() -> Optional.ofNullable(System.getenv("ASTRA_LOGIN_URL")))
             .orElse(DEFAULT_LOGIN_URL);
         return configured.replaceFirst("/v?[0-9]+/.*$", "").replaceAll("/+$", "");
+    }
+
+    /** The page matching the final outcome; anything other than success or an error (including no outcome at all) is "not completed". */
+    private static String pageFor(LoginResult result) {
+        return switch (result) {
+            case LoginSuccess ignored -> SUCCESS_HTML;
+            case LoginError error -> FAILURE_HTML.replace("{{message}}", escapeHtml(error.message()));
+            case null, default -> NOT_COMPLETED_HTML;
+        };
+    }
+
+    private static String escapeHtml(String s) {
+        val sb = new StringBuilder(s.length());
+        for (val c : s.toCharArray()) {
+            switch (c) {
+                case '&' -> sb.append("&amp;");
+                case '<' -> sb.append("&lt;");
+                case '>' -> sb.append("&gt;");
+                case '"' -> sb.append("&quot;");
+                case '\'' -> sb.append("&#39;");
+                default -> sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Answers the browser request held open for the callback. Safe with no pending exchange or a client that has gone away. */
+    private void respondToBrowser(HttpExchange exchange, LoginResult result) {
+        if (exchange == null) {
+            return;
+        }
+        try {
+            sendHtml(exchange, pageFor(result));
+        } catch (IOException | RuntimeException e) {
+            ctx.log().debug("Login: could not answer the browser: ", e.getMessage());
+        } finally {
+            exchange.close();
+        }
+    }
+
+    private static void sendHtml(HttpExchange exchange, String html) throws IOException {
+        val bytes = html.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.sendResponseHeaders(200, bytes.length);
+        try (val os = exchange.getResponseBody()) {
+            os.write(bytes);
+        }
     }
 
     private static Optional<String> nonBlank(String s) {

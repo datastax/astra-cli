@@ -71,6 +71,13 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
     public Optional<String> $resource = Optional.empty();
 
     @Option(
+        names = { "--scope" },
+        description = "Space-delimited OAuth scopes to request, e.g. \"astra:db:read astra:devops:db:read\". Only sent when given. Without it, no scope is sent and the role you pick on the consent page decides.",
+        paramLabel = "SCOPES"
+    )
+    public Optional<String> $scope = Optional.empty();
+
+    @Option(
         names = { "--login-url" },
         description = "Override the Astra login URL (for internal/testing use).",
         paramLabel = "URL",
@@ -89,7 +96,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Override
     protected Operation<LoginResult> mkOperation() {
-        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database));
+        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database, $scope));
     }
 
     private OutputHuman handleSuccess(LoginOperation.LoginSuccess s) {

@@ -203,7 +203,7 @@ public class LoginCmdTest {
             val fakeJwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig";
             val fakeCode = "auth-code-abc123";
             val dbEndpoint = "https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra-dev.datastax.com";
-            val expectedResource = dbEndpoint + "/v1/mcp";
+            val expectedResource = dbEndpoint + "/api/json/v1/mcp";
 
             // Spin up a mock POST /v2/oauth/token endpoint
             val mockTokenServer = newMockAuthServer();
@@ -346,7 +346,7 @@ public class LoginCmdTest {
             mockServer.start();
 
             try {
-                // Would time out after 120 s without the pre-flight check; the 10 s bound here enforces fail-fast.
+                // Would time out after 300 s without the pre-flight check; the 10 s bound here enforces fail-fast.
                 val result = startOperation(new LoginRequest(
                     Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("rejected-profile")),
@@ -458,6 +458,41 @@ public class LoginCmdTest {
 
         private interface LoginRequestFactory {
             LoginRequest make(String loginUrl);
+        }
+
+        @Test
+        void no_scope_is_sent_unless_the_flag_is_given() {
+            loginAndCaptureTokenRequest(
+                url -> new LoginRequest(
+                    Optional.of(url), Optional.of(ProfileName.mkUnsafe("scope-none")), false,
+                    Optional.empty(),
+                    Optional.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com")
+                ),
+                authorizeUrl -> assertThat(authorizeUrl).doesNotContain("scope=")
+            );
+        }
+
+        @Test
+        void blank_scope_is_not_sent() {
+            loginAndCaptureTokenRequest(
+                url -> new LoginRequest(
+                    Optional.of(url), Optional.of(ProfileName.mkUnsafe("scope-blank")), false,
+                    Optional.empty(), Optional.empty(), Optional.of("   ")
+                ),
+                authorizeUrl -> assertThat(authorizeUrl).doesNotContain("scope=")
+            );
+        }
+
+        @Test
+        void explicit_scope_is_sent_normalized() {
+            loginAndCaptureTokenRequest(
+                url -> new LoginRequest(
+                    Optional.of(url), Optional.of(ProfileName.mkUnsafe("scope-explicit")), false,
+                    Optional.empty(), Optional.empty(),
+                    Optional.of("  astra:devops:db:read   astra:db:read ")
+                ),
+                authorizeUrl -> assertThat(queryParam(authorizeUrl, "scope")).isEqualTo("astra:devops:db:read astra:db:read")
+            );
         }
 
         @Test
@@ -658,6 +693,168 @@ public class LoginCmdTest {
     }
 
     // -----------------------------------------------------------------------------------------
+    // Test – the page shown in the browser reflects the real final outcome
+    // -----------------------------------------------------------------------------------------
+
+    @Nested
+    class browser_page {
+
+        /** GET the callback in the background, returning the response body once the browser request is finally answered. */
+        private CompletableFuture<String> browserRequest(String url) {
+            return CompletableFuture.supplyAsync(() -> getBody(url));
+        }
+
+        @SneakyThrows
+        private String getBody(String raw) {
+            val conn = (HttpURLConnection) new URL(raw).openConnection();
+            conn.setConnectTimeout(5_000);
+            conn.setReadTimeout(10_000);
+            try (val in = conn.getInputStream()) {
+                return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            } finally {
+                conn.disconnect();
+            }
+        }
+
+        private String callbackUrl(String authorizeUrl, String query) {
+            return "http://127.0.0.1:" + portFrom(authorizeUrl) + "/callback?" + query;
+        }
+
+        private String validCallbackUrl(String authorizeUrl) {
+            return callbackUrl(authorizeUrl, "code=fake-code&state=" + URLEncoder.encode(queryParam(authorizeUrl, "state"), StandardCharsets.UTF_8)
+                + "&iss=" + URLEncoder.encode(MOCK_ISSUER, StandardCharsets.UTF_8));
+        }
+
+        private Future<LoginResult> startLogin(HttpServer mockServer, String profile) {
+            return startOperation(new LoginRequest(
+                Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
+                Optional.of(ProfileName.mkUnsafe(profile)),
+                false
+            ));
+        }
+
+        @Test
+        @SneakyThrows
+        void success_page_is_only_shown_after_the_token_exchange_completes() {
+            val mockServer = newMockAuthServer();
+            val tokenCalled = new CountDownLatch(1);
+            val releaseToken = new CountDownLatch(1);
+            mockServer.createContext("/v2/oauth/token", exchange -> {
+                tokenCalled.countDown();
+                try { releaseToken.await(10, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+                respond(exchange, 200, "application/json",
+                    "{\"access_token\":\"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyOSJ9.sig\",\"token_type\":\"Bearer\",\"expires_in\":3600}");
+            });
+            mockServer.start();
+
+            try {
+                val future = startLogin(mockServer, "page-success-profile");
+                val authorizeUrl = waitForAuthorizeUrl();
+                assertThat(authorizeUrl).isNotNull();
+
+                val page = browserRequest(validCallbackUrl(authorizeUrl));
+
+                assertThat(tokenCalled.await(5, TimeUnit.SECONDS)).isTrue();
+                Thread.sleep(300);
+                assertThat(page).as("the browser must still be waiting while the token exchange runs").isNotDone();
+
+                releaseToken.countDown();
+
+                assertThat(page.get(10, TimeUnit.SECONDS)).contains("Login successful");
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+            } finally {
+                mockServer.stop(0);
+            }
+        }
+
+        @Test
+        @SneakyThrows
+        void token_exchange_failure_shows_the_failure_page_with_the_escaped_message() {
+            val mockServer = newMockAuthServer();
+            mockServer.createContext("/v2/oauth/token", exchange -> respond(exchange, 400, "application/json",
+                "{\"error\":\"invalid_grant\",\"error_description\":\"<b>bad</b> & \\\"q\\\" 'x'\"}"));
+            mockServer.start();
+
+            try {
+                val future = startLogin(mockServer, "page-failure-profile");
+                val authorizeUrl = waitForAuthorizeUrl();
+                assertThat(authorizeUrl).isNotNull();
+
+                val page = browserRequest(validCallbackUrl(authorizeUrl)).get(10, TimeUnit.SECONDS);
+
+                assertThat(page)
+                    .contains("Login failed")
+                    .doesNotContain("Login successful")
+                    .contains("&lt;b&gt;bad&lt;/b&gt; &amp; &quot;q&quot; &#39;x&#39;")
+                    .doesNotContain("<b>bad</b>");
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginError.class);
+            } finally {
+                mockServer.stop(0);
+            }
+        }
+
+        @Test
+        @SneakyThrows
+        void access_denied_callback_shows_the_failure_page() {
+            val mockServer = newMockAuthServer();
+            mockServer.start();
+
+            try {
+                val future = startLogin(mockServer, "page-denied-profile");
+                val authorizeUrl = waitForAuthorizeUrl();
+                assertThat(authorizeUrl).isNotNull();
+
+                val page = browserRequest(callbackUrl(authorizeUrl,
+                    "error=access_denied&error_description=" + URLEncoder.encode("nope <script>", StandardCharsets.UTF_8)
+                        + "&iss=" + URLEncoder.encode(MOCK_ISSUER, StandardCharsets.UTF_8))).get(10, TimeUnit.SECONDS);
+
+                assertThat(page)
+                    .contains("Login failed")
+                    .contains("access_denied")
+                    .contains("nope &lt;script&gt;")
+                    .doesNotContain("<script>");
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginError.class);
+            } finally {
+                mockServer.stop(0);
+            }
+        }
+
+        @Test
+        @SneakyThrows
+        void a_stray_second_request_gets_an_immediate_error_page_and_leaves_the_first_pending() {
+            val mockServer = newMockAuthServer();
+            val tokenCalled = new CountDownLatch(1);
+            val releaseToken = new CountDownLatch(1);
+            mockServer.createContext("/v2/oauth/token", exchange -> {
+                tokenCalled.countDown();
+                try { releaseToken.await(10, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+                respond(exchange, 200, "application/json",
+                    "{\"access_token\":\"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMTAifQ.sig\",\"token_type\":\"Bearer\",\"expires_in\":3600}");
+            });
+            mockServer.start();
+
+            try {
+                val future = startLogin(mockServer, "page-stray-profile");
+                val authorizeUrl = waitForAuthorizeUrl();
+                assertThat(authorizeUrl).isNotNull();
+
+                val first = browserRequest(validCallbackUrl(authorizeUrl));
+                assertThat(tokenCalled.await(5, TimeUnit.SECONDS)).isTrue();
+
+                assertThat(getBody(validCallbackUrl(authorizeUrl))).contains("Login failed");
+                assertThat(first).isNotDone();
+
+                releaseToken.countDown();
+
+                assertThat(first.get(10, TimeUnit.SECONDS)).contains("Login successful");
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+            } finally {
+                mockServer.stop(0);
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
     // Test – token endpoint returns error
     // -----------------------------------------------------------------------------------------
 
@@ -715,7 +912,7 @@ public class LoginCmdTest {
         @Test
         @SneakyThrows
         void returns_error_when_callback_arrives_with_no_code_and_no_state() {
-            // We can't wait 120 s; instead simulate a callback with no useful params so the
+            // We can't wait 300 s; instead simulate a callback with no useful params so the
             // operation unblocks and fails gracefully.
             val mockTokenServer = newMockAuthServer();
             mockTokenServer.createContext("/v2/oauth/token", exchange -> {
