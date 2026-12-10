@@ -41,6 +41,10 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
     comment = "Log in and scope token to a specific database",
     command = "${cli.name} login --database https://<db-id>-<region>.apps.astra.datastax.com"
 )
+@Example(
+    comment = "Log in for a database's MCP server",
+    command = "${cli.name} login --database https://<db-id>-<region>.apps.astra.datastax.com --mcp"
+)
 public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
     @Option(
         names = { "--name" },
@@ -57,10 +61,16 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Option(
         names = { "--database" },
-        description = "Astra database endpoint to scope this login token to (e.g. https://<db-id>-<region>.apps.astra.datastax.com).",
+        description = "Astra database endpoint to scope this login token to (e.g. https://<db-id>-<region>.apps.astra.datastax.com). The database URL is sent as the RFC 8707 resource.",
         paramLabel = "ENDPOINT"
     )
     public Optional<String> $database = Optional.empty();
+
+    @Option(
+        names = { "--mcp" },
+        description = "With --database, send the database's MCP server URL as the resource instead of the database URL."
+    )
+    public boolean $mcp = false;
 
     @Option(
         names = { "--resource" },
@@ -76,6 +86,13 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
         paramLabel = "SCOPES"
     )
     public Optional<String> $scope = Optional.empty();
+
+    @Option(
+        names = { "--role" },
+        description = "Role to request, sent as the 'role' authorize parameter. Only sent when given.",
+        paramLabel = "ROLE"
+    )
+    public Optional<String> $role = Optional.empty();
 
     @Option(
         names = { "--login-url" },
@@ -96,7 +113,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Override
     protected Operation<LoginResult> mkOperation() {
-        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database, $scope));
+        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database, $scope, $role, $mcp));
     }
 
     private OutputHuman handleSuccess(LoginOperation.LoginSuccess s) {

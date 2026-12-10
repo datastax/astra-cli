@@ -51,6 +51,13 @@ public class AstraConfig {
     public static final String TOKEN_EXPIRES_AT_KEY = "ASTRA_TOKEN_EXPIRES_AT";
     public static final String ENV_KEY = "ASTRA_ENV";
     public static final String LOCAL_ENDPOINT_KEY = "ASTRA_LOCAL_ENDPOINT";
+    public static final String GRANT_REQUESTED_SCOPE_KEY = "ASTRA_GRANT_REQUESTED_SCOPE";
+    public static final String GRANT_REQUESTED_RESOURCE_KEY = "ASTRA_GRANT_REQUESTED_RESOURCE";
+    public static final String GRANT_SCOPE_KEY = "ASTRA_GRANT_SCOPE";
+    public static final String GRANT_AUD_KEY = "ASTRA_GRANT_AUD";
+    public static final String GRANT_AUTHORIZE_ENDPOINT_KEY = "ASTRA_GRANT_AUTHORIZE_ENDPOINT";
+    public static final String GRANT_TOKEN_ENDPOINT_KEY = "ASTRA_GRANT_TOKEN_ENDPOINT";
+    public static final String GRANT_REVOKE_ENDPOINT_KEY = "ASTRA_GRANT_REVOKE_ENDPOINT";
 
     private final CliContext ctx;
     @NonNull private IniFile backingIniFile;
@@ -256,6 +263,42 @@ public class AstraConfig {
     }
 
     /**
+     * What a browser login asked for and what the authorization server granted, kept apart from the tokens so the token
+     * storage can change without touching it. {@code aud} is what the server returned, which need not equal {@code requestedResource}.
+     */
+    public record LoginGrant(
+        Optional<String> requestedScope,
+        Optional<String> requestedResource,
+        Optional<String> scope,
+        List<String> aud,
+        String authorizeEndpoint,
+        String tokenEndpoint,
+        Optional<String> revokeEndpoint
+    ) {}
+
+    /** Empty for profiles saved before the grant was recorded, or that were not created by a browser login. */
+    public Optional<LoginGrant> lookupLoginGrant(ProfileName profileName) {
+        return lookupSection(profileName.unwrap()).flatMap((section) -> {
+            val authorizeEndpoint = section.lookupKey(GRANT_AUTHORIZE_ENDPOINT_KEY).filter(v -> !v.isBlank());
+            val tokenEndpoint = section.lookupKey(GRANT_TOKEN_ENDPOINT_KEY).filter(v -> !v.isBlank());
+
+            if (authorizeEndpoint.isEmpty() || tokenEndpoint.isEmpty()) {
+                return Optional.empty();
+            }
+
+            return Optional.of(new LoginGrant(
+                section.lookupKey(GRANT_REQUESTED_SCOPE_KEY).filter(v -> !v.isBlank()),
+                section.lookupKey(GRANT_REQUESTED_RESOURCE_KEY).filter(v -> !v.isBlank()),
+                section.lookupKey(GRANT_SCOPE_KEY).filter(v -> !v.isBlank()),
+                section.lookupKey(GRANT_AUD_KEY).filter(v -> !v.isBlank()).map(v -> List.of(v.trim().split("\\s+"))).orElse(List.of()),
+                authorizeEndpoint.get(),
+                tokenEndpoint.get(),
+                section.lookupKey(GRANT_REVOKE_ENDPOINT_KEY).filter(v -> !v.isBlank())
+            ));
+        });
+    }
+
+    /**
      * Every browser-login profile that holds the same login as {@code profileName}, itself included, since
      * {@link ProfileModificationCtx#setDefault} makes a copy under a second name. Empty if it isn't a browser login.
      */
@@ -445,6 +488,19 @@ public class AstraConfig {
             });
         }
 
+        /** Records the grant of the login saved by {@link #createWebProfile}; call it after, so the section exists. */
+        public void setLoginGrant(ProfileName profileName, LoginGrant grant) {
+            grant.requestedScope().ifPresent(v -> setProfileKey(profileName, GRANT_REQUESTED_SCOPE_KEY, v));
+            grant.requestedResource().ifPresent(v -> setProfileKey(profileName, GRANT_REQUESTED_RESOURCE_KEY, v));
+            grant.scope().ifPresent(v -> setProfileKey(profileName, GRANT_SCOPE_KEY, v));
+            if (!grant.aud().isEmpty()) {
+                setProfileKey(profileName, GRANT_AUD_KEY, String.join(" ", grant.aud()));
+            }
+            setProfileKey(profileName, GRANT_AUTHORIZE_ENDPOINT_KEY, grant.authorizeEndpoint());
+            setProfileKey(profileName, GRANT_TOKEN_ENDPOINT_KEY, grant.tokenEndpoint());
+            grant.revokeEndpoint().ifPresent(v -> setProfileKey(profileName, GRANT_REVOKE_ENDPOINT_KEY, v));
+        }
+
         public void setDefault(ProfileName src) {
             copyProfile(src, DEFAULT);
         }
@@ -454,7 +510,7 @@ public class AstraConfig {
             deleteProfile(oldName);
         }
 
-        private void copyProfile(ProfileName src, ProfileName target) {
+        public void copyProfile(ProfileName src, ProfileName target) {
             iniTransforms.add((ini) -> {
                 val srcSection = ini.getSections().stream()
                     .filter(s -> s.name().equals(src.unwrap()))

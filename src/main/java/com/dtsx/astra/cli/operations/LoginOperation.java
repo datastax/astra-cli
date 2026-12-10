@@ -2,10 +2,12 @@ package com.dtsx.astra.cli.operations;
 
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.AstraConfig;
+import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.datatypes.NEList;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
+import com.dtsx.astra.cli.utils.JwtUtils;
 import com.dtsx.astra.cli.utils.McpResourceUrl;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -29,6 +31,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
@@ -44,7 +47,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * loopback redirect (RFC 8252).
  *
  * <ol>
- *   <li>Read the authorization server metadata from {@code <session>/.well-known/oauth-authorization-server}.</li>
+ *   <li>Read the authorization server metadata (RFC 8414, then OpenID Connect discovery) and check its {@code issuer} against the URL it came from.</li>
  *   <li>Generate a random {@code code_verifier}; derive {@code code_challenge = BASE64URL(SHA256(verifier))}.</li>
  *   <li>Open the discovered authorization endpoint in the browser with the challenge and a random {@code state}.</li>
  *   <li>Receive {@code ?code=&state=&iss=} on {@code http://127.0.0.1:<port>/callback}.</li>
@@ -56,7 +59,8 @@ public class LoginOperation implements Operation<LoginResult> {
     private static final int TIMEOUT_SECONDS = 300;
     private static final String CALLBACK_PATH = "/callback";
     private static final String CLIENT_ID = "astra-cli";
-    private static final String DISCOVERY_PATH = "/.well-known/oauth-authorization-server";
+    private static final String OAUTH_METADATA_PATH = "/.well-known/oauth-authorization-server";
+    private static final String OIDC_METADATA_PATH = "/.well-known/openid-configuration";
     private static final String DEFAULT_LOGIN_URL = "https://astra.datastax.com/v1/login";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
@@ -101,8 +105,10 @@ public class LoginOperation implements Operation<LoginResult> {
     private final LoginRequest request;
 
     /**
-     * {@code resource} overrides the one derived from the {@code database} endpoint; with neither, no resource is sent.
+     * {@code resource} overrides the one derived from the {@code database} endpoint, which is the database URL, or its MCP URL
+     * with {@code mcp}; with neither, no resource is sent.
      * {@code scope} is the space-delimited scope to request; when empty no {@code scope} is sent and the role picked on the consent page decides.
+     * {@code role} is sent as the {@code role} authorize parameter when given.
      */
     public record LoginRequest(
         Optional<String> loginBaseUrl,
@@ -110,8 +116,14 @@ public class LoginOperation implements Operation<LoginResult> {
         boolean setAsDefault,
         Optional<String> resource,
         Optional<String> database,
-        Optional<String> scope
+        Optional<String> scope,
+        Optional<String> role,
+        boolean mcp
     ) {
+        public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> resource, Optional<String> database, Optional<String> scope) {
+            this(loginBaseUrl, profileName, setAsDefault, resource, database, scope, Optional.empty(), false);
+        }
+
         public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> resource, Optional<String> database) {
             this(loginBaseUrl, profileName, setAsDefault, resource, database, Optional.empty());
         }
@@ -131,17 +143,25 @@ public class LoginOperation implements Operation<LoginResult> {
 
     @Override
     public LoginResult execute() {
-        // RFC 8707: bind the token to the MCP server it is meant for via the resource parameter,
+        if (request.mcp() && request.database().isEmpty()) {
+            return new LoginError("--mcp needs --database to say which database's MCP server to use.");
+        }
+
+        // RFC 8707: bind the token to the database (or its MCP server) via the resource parameter,
         // sent on both the authorization and the token request.
         final Optional<String> resource;
         try {
-            resource = request.resource().or(() -> request.database().map(McpResourceUrl::fromDatabaseEndpoint));
+            resource = request.resource().or(() -> request.database().map(request.mcp() ? McpResourceUrl::fromDatabaseEndpoint : McpResourceUrl::databaseUrl));
         } catch (IllegalArgumentException e) {
             return new LoginError(e.getMessage());
         }
 
         val scope = request.scope()
             .map(s -> String.join(" ", s.trim().split("\\s+")))
+            .filter(s -> !s.isEmpty());
+
+        val role = request.role()
+            .map(String::trim)
             .filter(s -> !s.isEmpty());
 
         val profileName = request.profileName().orElse(ProfileName.mkUnsafe("default"));
@@ -153,17 +173,11 @@ public class LoginOperation implements Operation<LoginResult> {
 
         val sessionBase = sessionBase();
         ctx.log().debug("Login: profile=", profileName.unwrap(), " session-service=", sessionBase,
-            " resource=", resource.orElse("<none>"), " scope=", scope.orElse("<none>"));
-
-        // TEMPORARY: dev session-service has no /.well-known/oauth-authorization-server yet and does not send `iss` on the callback.
-        // ASTRA_LOGIN_SKIP_DISCOVERY=1 uses the fixed /v2/oauth/* endpoints and skips the issuer check. Remove once discovery ships.
-        val skipDiscovery = "1".equals(System.getenv("ASTRA_LOGIN_SKIP_DISCOVERY"));
+            " resource=", resource.orElse("<none>"), " scope=", scope.orElse("<none>"), " role=", role.orElse("<none>"));
 
         final Discovery discovery;
         try {
-            discovery = skipDiscovery
-                ? new Discovery(sessionBase, sessionBase + "/v2/oauth/authorize", sessionBase + "/v2/oauth/token")
-                : fetchDiscovery(sessionBase);
+            discovery = fetchDiscovery(sessionBase);
         } catch (IOException | IllegalArgumentException e) {
             ctx.log().debug("Login: discovery failed: ", e.getMessage());
             return new LoginError("Could not load the login server metadata from " + sessionBase + ": " + e.getMessage());
@@ -173,7 +187,8 @@ public class LoginOperation implements Operation<LoginResult> {
         }
         ctx.log().debug("Login: discovery ok issuer=", discovery.issuer(),
             " authorization_endpoint=", discovery.authorizationEndpoint(),
-            " token_endpoint=", discovery.tokenEndpoint());
+            " token_endpoint=", discovery.tokenEndpoint(),
+            " revocation_endpoint=", discovery.revocationEndpoint() != null ? discovery.revocationEndpoint() : "<none>");
 
         int port;
         try {
@@ -244,10 +259,11 @@ public class LoginOperation implements Operation<LoginResult> {
                 + "&code_challenge=" + enc(codeChallenge)
                 + "&code_challenge_method=S256"
                 + scope.map(s -> "&scope=" + enc(s)).orElse("")
+                + role.map(r -> "&role=" + enc(r)).orElse("")
                 + resource.map(r -> "&resource=" + enc(r)).orElse("");
 
             ctx.log().debug("Login: authorize request redirect_uri=", redirectUri, " scope=", scope.orElse("<none>"),
-                " resource=", resource.orElse("<none>"), " code_challenge_method=S256");
+                " role=", role.orElse("<none>"), " resource=", resource.orElse("<none>"), " code_challenge_method=S256");
 
             val probeError = probeAuthorize(authorizeUrl);
             if (probeError.isPresent()) {
@@ -255,8 +271,8 @@ public class LoginOperation implements Operation<LoginResult> {
             }
 
             if (resource.isEmpty()) {
-                ctx.console().println("Warning: no --database was given, so this token is not bound to an MCP endpoint and MCP servers will reject it.");
-                ctx.console().println("Run login again with --database <endpoint> to use it with MCP.");
+                ctx.console().println("Warning: no --database was given, so this token is not bound to a database.");
+                ctx.console().println("Run login again with --database <endpoint> to bind it to one (add --mcp to use it with MCP).");
                 ctx.console().println();
             }
 
@@ -271,7 +287,7 @@ public class LoginOperation implements Operation<LoginResult> {
                 return new LoginCancelled();
             }
 
-            result = completeLogin(callbackHolder.get(), discovery, skipDiscovery, expectedState, codeVerifier, redirectUri, resource, profileName, sessionBase);
+            result = completeLogin(callbackHolder.get(), discovery, expectedState, codeVerifier, redirectUri, scope, resource, profileName);
             return result;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -287,16 +303,15 @@ public class LoginOperation implements Operation<LoginResult> {
     private LoginResult completeLogin(
         CallbackParams callback,
         Discovery discovery,
-        boolean skipDiscovery,
         String expectedState,
         String codeVerifier,
         String redirectUri,
+        Optional<String> scope,
         Optional<String> resource,
-        ProfileName profileName,
-        String sessionBase
+        ProfileName profileName
     ) {
         // RFC 9207: check the issuer before trusting anything else in the response, including error parameters.
-        if (!skipDiscovery && (callback.iss().isEmpty() || !callback.iss().get().equals(discovery.issuer()))) {
+        if (callback.iss().isEmpty() || !callback.iss().get().equals(discovery.issuer())) {
             return new LoginError("Login response issuer did not match the authorization server (expected iss=" + discovery.issuer() + "); aborting.");
         }
 
@@ -325,19 +340,36 @@ public class LoginOperation implements Operation<LoginResult> {
         val config = AstraConfig.readAstraConfigFile(ctx, null, true);
         val expiresAt = exchange.expiresIn() != null ? Instant.now().plusSeconds(exchange.expiresIn()) : null;
 
+        val grant = new LoginGrant(
+            scope,
+            resource,
+            grantedScope(exchange.accessToken(), exchange.scope()),
+            JwtUtils.audiences(exchange.accessToken()),
+            discovery.authorizationEndpoint(),
+            discovery.tokenEndpoint(),
+            Optional.ofNullable(discovery.revocationEndpoint())
+        );
+
+        // Profiles that hold a copy of the login being replaced (the default one, see setDefault) would otherwise keep its old token.
+        val copiesOfReplacedLogin = config.profilesSharingLogin(profileName).stream()
+            .filter(name -> !name.equals(profileName))
+            .toList();
+
         try {
             config.modify(modCtx -> {
                 modCtx.deleteProfile(profileName);
                 modCtx.createWebProfile(profileName, token, exchange.refreshToken(), expiresAt, env);
+                modCtx.setLoginGrant(profileName, grant);
+                copiesOfReplacedLogin.forEach(copy -> modCtx.copyProfile(profileName, copy));
                 if (request.setAsDefault()) {
                     modCtx.setDefault(profileName);
                 }
             });
         } catch (Exception e) {
             val tokenToRevoke = exchange.refreshToken() != null ? exchange.refreshToken() : exchange.accessToken();
-            if (tokenToRevoke != null) {
+            if (tokenToRevoke != null && discovery.revocationEndpoint() != null) {
                 try {
-                    new com.dtsx.astra.cli.utils.WebLoginClient(sessionBase).revoke(tokenToRevoke, CLIENT_ID);
+                    new com.dtsx.astra.cli.utils.WebLoginClient(discovery.tokenEndpoint(), discovery.revocationEndpoint()).revoke(tokenToRevoke, CLIENT_ID);
                 } catch (Exception revokeEx) {
                     ctx.log().debug("Failed to revoke token after local profile save failure: ", revokeEx.getMessage());
                 }
@@ -381,30 +413,62 @@ public class LoginOperation implements Operation<LoginResult> {
     // Authorization server metadata and pre-flight (RFC 8414)
     // -----------------------------------------------------------------------------------------
 
-    /** The metadata fields this flow depends on. */
-    private record Discovery(String issuer, String authorizationEndpoint, String tokenEndpoint) {}
+    /** The metadata fields this flow depends on. {@code revocationEndpoint} is null when the server advertises none. */
+    private record Discovery(String issuer, String authorizationEndpoint, String tokenEndpoint, String revocationEndpoint) {}
 
-    private static Discovery fetchDiscovery(String sessionBase) throws IOException, InterruptedException {
-        val url = sessionBase + DISCOVERY_PATH;
+    /** RFC 8414 with the well-known path inserted, then appended to the issuer, then OpenID Connect discovery. */
+    private static List<String> discoveryUrls(String issuer) {
+        val uri = URI.create(issuer);
+        val origin = uri.getScheme() + "://" + uri.getRawAuthority();
+        val path = Optional.ofNullable(uri.getRawPath()).orElse("");
+
+        return path.isEmpty()
+            ? List.of(origin + OAUTH_METADATA_PATH, origin + OIDC_METADATA_PATH)
+            : List.of(origin + OAUTH_METADATA_PATH + path, issuer + OAUTH_METADATA_PATH, issuer + OIDC_METADATA_PATH);
+    }
+
+    private static Discovery fetchDiscovery(String issuer) throws IOException, InterruptedException {
         val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-        val httpReq = HttpRequest.newBuilder(URI.create(url))
-            .timeout(Duration.ofSeconds(15))
-            .header("Accept", "application/json")
-            .GET()
-            .build();
-        val httpResp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
-        if (httpResp.statusCode() != 200) {
-            throw new IOException("HTTP " + httpResp.statusCode() + " from " + url);
+        val tried = new ArrayList<String>();
+
+        for (val url : discoveryUrls(issuer)) {
+            val httpReq = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(15))
+                .header("Accept", "application/json")
+                .GET()
+                .build();
+
+            HttpResponse<String> httpResp;
+            try {
+                httpResp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
+            } catch (IOException e) {
+                tried.add(url + " (" + e.getMessage() + ")");
+                continue;
+            }
+
+            if (httpResp.statusCode() != 200) {
+                tried.add(url + " (HTTP " + httpResp.statusCode() + ")");
+                continue;
+            }
+            return parseDiscovery(url, issuer, httpResp.body());
         }
 
-        val doc = new ObjectMapper().readTree(httpResp.body());
+        throw new IOException("no authorization server metadata was found; tried " + String.join(", ", tried));
+    }
+
+    private static Discovery parseDiscovery(String url, String issuer, String body) throws IOException {
+        val doc = new ObjectMapper().readTree(body);
         val discovery = new Discovery(
             doc.path("issuer").asText(""),
             doc.path("authorization_endpoint").asText(""),
-            doc.path("token_endpoint").asText("")
+            doc.path("token_endpoint").asText(""),
+            nonBlank(doc.path("revocation_endpoint").asText("")).orElse(null)
         );
         if (discovery.issuer().isBlank() || discovery.authorizationEndpoint().isBlank() || discovery.tokenEndpoint().isBlank()) {
             throw new IOException("the metadata at " + url + " lacks issuer, authorization_endpoint or token_endpoint");
+        }
+        if (!discovery.issuer().equals(issuer)) {
+            throw new IOException("the metadata at " + url + " names the issuer " + discovery.issuer() + ", not " + issuer + "; refusing to use it");
         }
 
         boolean supportsS256 = false;
@@ -454,10 +518,10 @@ public class LoginOperation implements Operation<LoginResult> {
     // Back-channel token exchange
     // -----------------------------------------------------------------------------------------
 
-    /** Exactly one of {@code accessToken} / {@code error} is non-null. */
-    private record ExchangeOutcome(String accessToken, String refreshToken, Long expiresIn, String error) {
-        static ExchangeOutcome ok(String accessToken, String refreshToken, Long expiresIn) { return new ExchangeOutcome(accessToken, refreshToken, expiresIn, null); }
-        static ExchangeOutcome failure(String error) { return new ExchangeOutcome(null, null, null, error); }
+    /** Exactly one of {@code accessToken} / {@code error} is non-null. {@code scope} is the token response's, when it has one. */
+    private record ExchangeOutcome(String accessToken, String refreshToken, Long expiresIn, String scope, String error) {
+        static ExchangeOutcome ok(String accessToken, String refreshToken, Long expiresIn, String scope) { return new ExchangeOutcome(accessToken, refreshToken, expiresIn, scope, null); }
+        static ExchangeOutcome failure(String error) { return new ExchangeOutcome(null, null, null, null, error); }
     }
 
     private ExchangeOutcome doExchange(String tokenEndpoint, String code, String codeVerifier, String redirectUri, Optional<String> resource) {
@@ -516,7 +580,7 @@ public class LoginOperation implements Operation<LoginResult> {
                 " refresh_token=", refreshToken != null ? "present" : "absent");
             logTokenClaims(accessToken);
 
-            return ExchangeOutcome.ok(accessToken, refreshToken, expiresIn);
+            return ExchangeOutcome.ok(accessToken, refreshToken, expiresIn, nonBlank(body.path("scope").asText("")).orElse(null));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return ExchangeOutcome.failure("Token exchange was interrupted.");
@@ -546,6 +610,31 @@ public class LoginOperation implements Operation<LoginResult> {
         } catch (Exception e) {
             ctx.log().debug("Login: could not decode the access token claims: ", e.getMessage());
         }
+    }
+
+    /** The scopes the server granted: the JWT's {@code scp} claim, else its {@code scope} claim, else the token response's {@code scope}. */
+    private static Optional<String> grantedScope(String jwt, String responseScope) {
+        try {
+            val parts = jwt.split("\\.");
+            if (parts.length >= 2) {
+                val claims = new ObjectMapper().readTree(Base64.getUrlDecoder().decode(parts[1]));
+                for (val claim : List.of("scp", "scope")) {
+                    val joined = new ArrayList<String>();
+                    if (claims.path(claim).isArray()) {
+                        claims.path(claim).forEach(s -> joined.add(s.asText()));
+                    } else {
+                        joined.add(claims.path(claim).asText(""));
+                    }
+                    val scopes = nonBlank(String.join(" ", joined).trim());
+                    if (scopes.isPresent()) {
+                        return scopes;
+                    }
+                }
+            }
+        } catch (IOException | IllegalArgumentException ignored) {
+            // not a readable JWT; the token response's scope is the only source left
+        }
+        return nonBlank(responseScope);
     }
 
     /**

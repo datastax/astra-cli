@@ -125,6 +125,42 @@ public class WebLoginClientTest {
     }
 
     @Test
+    void discovered_token_and_revoke_endpoints_are_used_instead_of_the_default_paths() {
+        server.createContext("/custom/token", exchange -> {
+            requests.add(parseForm(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+            val bytes = "{\"access_token\":\"jwt-value\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.getResponseBody().close();
+        });
+        server.createContext("/custom/revoke", exchange -> {
+            requests.add(parseForm(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        val base = "http://127.0.0.1:" + server.getAddress().getPort();
+        val custom = new WebLoginClient(base + "/custom/token", base + "/custom/revoke");
+
+        assertThat(custom.refresh("old-refresh", "astra-cli").token()).isEqualTo("jwt-value");
+        custom.revoke("the-refresh-token", "astra-cli");
+
+        assertThat(requests).hasSize(2);
+        assertThat(requests.get(1)).containsEntry("token", "the-refresh-token");
+    }
+
+    @Test
+    void revoke_without_a_revocation_endpoint_is_reported_without_sending_anything() {
+        val base = "http://127.0.0.1:" + server.getAddress().getPort();
+        val noRevoke = new WebLoginClient(base + "/v2/oauth/token", null);
+
+        assertThatThrownBy(() -> noRevoke.revoke("the-refresh-token", "astra-cli"))
+            .isInstanceOf(AstraCliException.class)
+            .hasMessageContaining("does not advertise a revocation endpoint")
+            .hasMessageNotContaining("the-refresh-token");
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
     void exchangeCodeForToken_throws_when_access_token_missing_from_200() {
         responseBody = "{\"token_type\":\"Bearer\"}";
 

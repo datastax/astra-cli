@@ -11,8 +11,8 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Derives the MCP server URL of an Astra database from its endpoint:
- * {@code https://<db-id>-<region>.apps.<astra domain>/api/json/v1/mcp}.
+ * Derives the URL of an Astra database ({@code https://<db-id>-<region>.apps.<astra domain>}) and its MCP server URL
+ * ({@code <database url>/api/json/v1/mcp}) from the database endpoint.
  */
 public final class McpResourceUrl {
     private static final String MCP_PATH = "/api/json/v1/mcp";
@@ -27,12 +27,21 @@ public final class McpResourceUrl {
      * @throws IllegalArgumentException if {@code endpoint} is not a database endpoint
      */
     public static String fromDatabaseEndpoint(String endpoint) {
+        return databaseUrl(endpoint) + MCP_PATH;
+    }
+
+    /**
+     * The database URL, with no path, under the same rules as {@link #fromDatabaseEndpoint}.
+     *
+     * @throws IllegalArgumentException if {@code endpoint} is not a database endpoint
+     */
+    public static String databaseUrl(String endpoint) {
         try {
             val uri = new URI(endpoint.trim());
             val host = (uri.getHost() == null) ? "" : uri.getHost().toLowerCase(Locale.ROOT);
 
             if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getUserInfo() == null && uri.getPort() == -1 && isDatabaseHost(host)) {
-                return "https://" + host + MCP_PATH;
+                return "https://" + host;
             }
         } catch (URISyntaxException ignored) {
             // falls through to the error below
@@ -42,13 +51,13 @@ public final class McpResourceUrl {
     }
 
     /**
-     * The Astra environment whose apps domain hosts the MCP resource URL, so a login token can be stored under the
+     * The Astra environment whose apps domain hosts the resource URL, so a login token can be stored under the
      * environment it was issued for. Falls back to PROD when the host matches no known apps domain.
      */
-    public static AstraEnvironment environmentOf(String mcpResourceUrl) {
+    public static AstraEnvironment environmentOf(String resourceUrl) {
         String host;
         try {
-            host = Optional.ofNullable(new URI(mcpResourceUrl).getHost()).orElse("").toLowerCase(Locale.ROOT);
+            host = Optional.ofNullable(new URI(resourceUrl).getHost()).orElse("").toLowerCase(Locale.ROOT);
         } catch (URISyntaxException e) {
             host = "";
         }

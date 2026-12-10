@@ -55,8 +55,10 @@ public class LoginCmdTest {
 
     private static final Pattern PORT_RE = Pattern.compile("127\\.0\\.0\\.1:(\\d+)/callback");
 
-    /** The issuer the mock authorization server advertises; simulated callbacks echo it as {@code iss} (RFC 9207). */
-    private static final String MOCK_ISSUER = "https://issuer.test.example";
+    private static final String AUTHORIZE_PATH = "/v2/oauth/authorize";
+
+    /** The issuer of the mock authorization server of the latest login (its base URL); simulated callbacks echo it as {@code iss} (RFC 9207). */
+    private String mockIssuer;
 
     /**
      * Starts a {@link LoginOperation} on a background thread and returns its Future.
@@ -71,16 +73,25 @@ public class LoginCmdTest {
      * Polls stdout until the printed authorize URL appears, then returns that line
      * (URL-decoded so encoded redirect_uri params are readable).
      */
-    @SneakyThrows
     private String waitForAuthorizeUrl() {
+        return waitForAuthorizeUrl(0);
+    }
+
+    /** Like {@link #waitForAuthorizeUrl()}, for a later login in the same test: skips the URLs printed by the first {@code alreadyPrinted} logins. */
+    @SneakyThrows
+    private String waitForAuthorizeUrl(int alreadyPrinted) {
         for (int i = 0; i < 200; i++) {
             Thread.sleep(30);
-            val line = ctx.rawOutput().stream()
+            val lines = ctx.rawOutput().stream()
                 .map(TestCliContext.OutputLine::unwrap)
                 .map(s -> URLDecoder.decode(s, StandardCharsets.UTF_8))
                 .filter(s -> s.contains("127.0.0.1:"))
-                .findFirst().orElse(null);
-            if (line != null) return line;
+                .toList();
+            if (lines.size() > alreadyPrinted) {
+                val line = lines.get(alreadyPrinted);
+                mockIssuer = line.substring(line.indexOf("http://"), line.indexOf(AUTHORIZE_PATH));
+                return line;
+            }
         }
         return null;
     }
@@ -113,17 +124,17 @@ public class LoginCmdTest {
         return get(raw);
     }
 
-    private static int sendCallback(int port, String code, String state) {
-        return sendCallback(port, code, state, MOCK_ISSUER);
+    private int sendCallback(int port, String code, String state) {
+        return sendCallback(port, code, state, mockIssuer);
     }
 
     /** Send an error callback (AS rejected the request), carrying the mock issuer as {@code iss}. */
     @SneakyThrows
-    private static int sendErrorCallback(int port, String error, String description) {
+    private int sendErrorCallback(int port, String error, String description) {
         val raw = "http://127.0.0.1:" + port + "/callback"
             + "?error=" + URLEncoder.encode(error, StandardCharsets.UTF_8)
             + "&error_description=" + URLEncoder.encode(description, StandardCharsets.UTF_8)
-            + "&iss=" + URLEncoder.encode(MOCK_ISSUER, StandardCharsets.UTF_8);
+            + "&iss=" + URLEncoder.encode(mockIssuer, StandardCharsets.UTF_8);
         return get(raw);
     }
 
@@ -143,21 +154,23 @@ public class LoginCmdTest {
      * discovery document points the flow at this same server, so the pre-flight probe reaches it.
      */
     private static HttpServer newMockAuthServer() {
-        return newMockAuthServer(MOCK_ISSUER, "[\"S256\"]", 302);
+        return newMockAuthServer(null, "[\"S256\"]", 302);
     }
 
+    /** {@code issuer} null means the server's own base URL, which is what the login URL points at. */
     @SneakyThrows
     private static HttpServer newMockAuthServer(String issuer, String challengeMethodsJson, int authorizeStatus) {
         val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         val base = "http://127.0.0.1:" + server.getAddress().getPort();
 
         server.createContext("/.well-known/oauth-authorization-server", exchange -> respond(exchange, 200, "application/json",
-            "{\"issuer\":\"" + issuer + "\","
-                + "\"authorization_endpoint\":\"" + base + "/v2/oauth/authorize\","
+            "{\"issuer\":\"" + (issuer != null ? issuer : base) + "\","
+                + "\"authorization_endpoint\":\"" + base + AUTHORIZE_PATH + "\","
                 + "\"token_endpoint\":\"" + base + "/v2/oauth/token\","
+                + "\"revocation_endpoint\":\"" + base + "/v2/oauth/revoke\","
                 + "\"code_challenge_methods_supported\":" + challengeMethodsJson + "}"));
 
-        server.createContext("/v2/oauth/authorize", exchange -> {
+        server.createContext(AUTHORIZE_PATH, exchange -> {
             if (authorizeStatus == 302) {
                 exchange.getResponseHeaders().set("Location", "https://portal.test.example/consent");
                 respond(exchange, 302, "text/plain", "");
@@ -203,7 +216,7 @@ public class LoginCmdTest {
             val fakeJwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig";
             val fakeCode = "auth-code-abc123";
             val dbEndpoint = "https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra-dev.datastax.com";
-            val expectedResource = dbEndpoint + "/api/json/v1/mcp";
+            val expectedResource = dbEndpoint;
 
             // Spin up a mock POST /v2/oauth/token endpoint
             val mockTokenServer = newMockAuthServer();
@@ -235,8 +248,8 @@ public class LoginCmdTest {
             int mockPort = mockTokenServer.getAddress().getPort();
 
             try {
-                // Use http://localhost:<mockPort>/v1/login so sessionBase = http://localhost:<mockPort>
-                val loginBaseUrl = "http://localhost:" + mockPort + "/v1/login";
+                // Use http://127.0.0.1:<mockPort>/v1/login so sessionBase = http://127.0.0.1:<mockPort>
+                val loginBaseUrl = "http://127.0.0.1:" + mockPort + "/v1/login";
                 val request = new LoginRequest(
                     Optional.of(loginBaseUrl),
                     Optional.of(ProfileName.mkUnsafe("pkce-profile")),
@@ -302,7 +315,7 @@ public class LoginCmdTest {
 
             try {
                 val future = startOperation(new LoginRequest(
-                    Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/"),
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/"),
                     Optional.of(ProfileName.mkUnsafe("slash-profile")),
                     false
                 ));
@@ -320,12 +333,12 @@ public class LoginCmdTest {
         @Test
         @SneakyThrows
         void refuses_to_start_when_the_server_does_not_advertise_s256() {
-            val mockServer = newMockAuthServer(MOCK_ISSUER, "[\"plain\"]", 302);
+            val mockServer = newMockAuthServer(null, "[\"plain\"]", 302);
             mockServer.start();
 
             try {
                 val result = startOperation(new LoginRequest(
-                    Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("nos256-profile")),
                     false
                 )).get(10, TimeUnit.SECONDS);
@@ -342,13 +355,13 @@ public class LoginCmdTest {
         @Test
         @SneakyThrows
         void fails_fast_when_the_authorize_request_does_not_redirect() {
-            val mockServer = newMockAuthServer(MOCK_ISSUER, "[\"S256\"]", 400);
+            val mockServer = newMockAuthServer(null, "[\"S256\"]", 400);
             mockServer.start();
 
             try {
                 // Would time out after 300 s without the pre-flight check; the 10 s bound here enforces fail-fast.
                 val result = startOperation(new LoginRequest(
-                    Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("rejected-profile")),
                     false
                 )).get(10, TimeUnit.SECONDS);
@@ -375,7 +388,7 @@ public class LoginCmdTest {
 
             try {
                 val future = startOperation(new LoginRequest(
-                    Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("dev-profile")),
                     false,
                     Optional.empty(),
@@ -402,7 +415,7 @@ public class LoginCmdTest {
 
             try {
                 val future = startOperation(new LoginRequest(
-                    Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("warn-profile")),
                     false
                 ));
@@ -443,7 +456,7 @@ public class LoginCmdTest {
             mockServer.start();
 
             try {
-                val future = startOperation(requestFactory.make("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"));
+                val future = startOperation(requestFactory.make("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"));
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
                 authorizeUrlCheck.accept(authorizeUrl);
@@ -520,10 +533,76 @@ public class LoginCmdTest {
         }
 
         @Test
+        void database_url_is_the_resource_for_a_database_login() {
+            val params = loginAndCaptureTokenRequest(
+                url -> new LoginRequest(
+                    Optional.of(url), Optional.of(ProfileName.mkUnsafe("db-profile")), false,
+                    Optional.empty(),
+                    Optional.of(" https://1E609420-3120-499D-BC90-60AF90190EF5-us-east-2.apps.astra.datastax.com/api/json/v1/ks ")
+                ),
+                authorizeUrl -> assertThat(queryParam(authorizeUrl, "resource"))
+                    .isEqualTo("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com")
+            );
+
+            assertThat(params).containsEntry("resource", "https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com");
+        }
+
+        @Test
+        void mcp_flag_sends_the_mcp_url_of_the_database() {
+            val params = loginAndCaptureTokenRequest(
+                url -> new LoginRequest(
+                    Optional.of(url), Optional.of(ProfileName.mkUnsafe("mcp-profile")), false,
+                    Optional.empty(),
+                    Optional.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com"),
+                    Optional.empty(), Optional.empty(), true
+                ),
+                authorizeUrl -> assertThat(queryParam(authorizeUrl, "resource"))
+                    .isEqualTo("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com/api/json/v1/mcp")
+            );
+
+            assertThat(params).containsEntry("resource", "https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com/api/json/v1/mcp");
+        }
+
+        @Test
+        @SneakyThrows
+        void mcp_flag_without_a_database_is_an_error() {
+            val future = startOperation(new LoginRequest(
+                Optional.of("http://127.0.0.1:1/v1/login"), Optional.of(ProfileName.mkUnsafe("mcp-nodb-profile")), false,
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), true
+            ));
+
+            assertThat(future.get(10, TimeUnit.SECONDS))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .satisfies(e -> assertThat(e.message()).contains("--mcp").contains("--database"));
+        }
+
+        @Test
+        void role_is_sent_on_the_authorize_request_when_given() {
+            loginAndCaptureTokenRequest(
+                url -> new LoginRequest(
+                    Optional.of(url), Optional.of(ProfileName.mkUnsafe("role-profile")), false,
+                    Optional.empty(), Optional.empty(), Optional.empty(), Optional.of("  Database Administrator "), false
+                ),
+                authorizeUrl -> assertThat(queryParam(authorizeUrl, "role")).isEqualTo("Database Administrator")
+            );
+        }
+
+        @Test
+        void no_role_is_sent_unless_the_flag_is_given() {
+            loginAndCaptureTokenRequest(
+                url -> new LoginRequest(
+                    Optional.of(url), Optional.of(ProfileName.mkUnsafe("norole-profile")), false,
+                    Optional.empty(), Optional.empty(), Optional.empty(), Optional.of("   "), false
+                ),
+                authorizeUrl -> assertThat(authorizeUrl).doesNotContain("role=")
+            );
+        }
+
+        @Test
         @SneakyThrows
         void invalid_database_endpoint_fails_before_opening_the_browser() {
             val future = startOperation(new LoginRequest(
-                Optional.of("http://localhost:1/v1/login"), Optional.of(ProfileName.mkUnsafe("baddb-profile")), false,
+                Optional.of("http://127.0.0.1:1/v1/login"), Optional.of(ProfileName.mkUnsafe("baddb-profile")), false,
                 Optional.empty(),
                 Optional.of("https://example.com")
             ));
@@ -555,7 +634,7 @@ public class LoginCmdTest {
             int mockPort = mockTokenServer.getAddress().getPort();
 
             try {
-                val loginBaseUrl = "http://localhost:" + mockPort + "/v1/login";
+                val loginBaseUrl = "http://127.0.0.1:" + mockPort + "/v1/login";
                 val future = startOperation(new LoginRequest(
                     Optional.of(loginBaseUrl),
                     Optional.of(ProfileName.mkUnsafe("state-profile")),
@@ -600,7 +679,7 @@ public class LoginCmdTest {
 
             try {
                 val future = startOperation(new LoginRequest(
-                    Optional.of("http://localhost:" + mockTokenServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of("http://127.0.0.1:" + mockTokenServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("iss-profile")),
                     false
                 ));
@@ -627,7 +706,7 @@ public class LoginCmdTest {
 
             try {
                 val future = startOperation(new LoginRequest(
-                    Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("noiss-profile")),
                     false
                 ));
@@ -665,7 +744,7 @@ public class LoginCmdTest {
             int mockPort = mockTokenServer.getAddress().getPort();
 
             try {
-                val loginBaseUrl = "http://localhost:" + mockPort + "/v1/login";
+                val loginBaseUrl = "http://127.0.0.1:" + mockPort + "/v1/login";
                 val future = startOperation(new LoginRequest(
                     Optional.of(loginBaseUrl),
                     Optional.of(ProfileName.mkUnsafe("err-profile")),
@@ -722,12 +801,12 @@ public class LoginCmdTest {
 
         private String validCallbackUrl(String authorizeUrl) {
             return callbackUrl(authorizeUrl, "code=fake-code&state=" + URLEncoder.encode(queryParam(authorizeUrl, "state"), StandardCharsets.UTF_8)
-                + "&iss=" + URLEncoder.encode(MOCK_ISSUER, StandardCharsets.UTF_8));
+                + "&iss=" + URLEncoder.encode(mockIssuer, StandardCharsets.UTF_8));
         }
 
         private Future<LoginResult> startLogin(HttpServer mockServer, String profile) {
             return startOperation(new LoginRequest(
-                Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
+                Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                 Optional.of(ProfileName.mkUnsafe(profile)),
                 false
             ));
@@ -806,7 +885,7 @@ public class LoginCmdTest {
 
                 val page = browserRequest(callbackUrl(authorizeUrl,
                     "error=access_denied&error_description=" + URLEncoder.encode("nope <script>", StandardCharsets.UTF_8)
-                        + "&iss=" + URLEncoder.encode(MOCK_ISSUER, StandardCharsets.UTF_8))).get(10, TimeUnit.SECONDS);
+                        + "&iss=" + URLEncoder.encode(mockIssuer, StandardCharsets.UTF_8))).get(10, TimeUnit.SECONDS);
 
                 assertThat(page)
                     .contains("Login failed")
@@ -875,7 +954,7 @@ public class LoginCmdTest {
             int mockPort = mockTokenServer.getAddress().getPort();
 
             try {
-                val loginBaseUrl = "http://localhost:" + mockPort + "/v1/login";
+                val loginBaseUrl = "http://127.0.0.1:" + mockPort + "/v1/login";
                 val future = startOperation(new LoginRequest(
                     Optional.of(loginBaseUrl),
                     Optional.of(ProfileName.mkUnsafe("tokenerr-profile")),
@@ -924,7 +1003,7 @@ public class LoginCmdTest {
 
             try {
                 val future = startOperation(new LoginRequest(
-                    Optional.of("http://localhost:" + mockPort + "/v1/login"),
+                    Optional.of("http://127.0.0.1:" + mockPort + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("timeout-profile")),
                     false
                 ));
@@ -969,7 +1048,7 @@ public class LoginCmdTest {
 
             try {
                 val future = startOperation(new LoginRequest(
-                    Optional.of("http://localhost:" + mockPort + "/v1/login"),
+                    Optional.of("http://127.0.0.1:" + mockPort + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("named-profile")),
                     false
                 ));
@@ -1022,7 +1101,7 @@ public class LoginCmdTest {
 
             try {
                 val future = startOperation(new LoginRequest(
-                    Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe(profileName)),
                     false
                 ));
@@ -1045,7 +1124,7 @@ public class LoginCmdTest {
             );
 
             val result = startOperation(new LoginRequest(
-                Optional.of("http://localhost:1/v1/login"),
+                Optional.of("http://127.0.0.1:1/v1/login"),
                 Optional.of(ProfileName.mkUnsafe("work")),
                 false
             )).get(10, TimeUnit.SECONDS);
@@ -1083,7 +1162,7 @@ public class LoginCmdTest {
 
             try {
                 val future = startOperation(new LoginRequest(
-                    Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("web-login-profile")),
                     false
                 ));
@@ -1125,6 +1204,90 @@ public class LoginCmdTest {
     }
 
     @Nested
+    class stale_token_after_relogin {
+        private static final String JWT_1 = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig1";
+        private static final String JWT_2 = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMiJ9.sig2";
+
+        private int logins = 0;
+
+        /** Runs one full login that answers the token exchange with {@code jwt} and {@code refreshToken}. */
+        @SneakyThrows
+        private void loginAs(String profileName, boolean setAsDefault, String jwt, String refreshToken) {
+            val mockServer = newMockAuthServer();
+            mockServer.createContext("/v2/oauth/token", exchange -> respond(exchange, 200, "application/json",
+                "{\"access_token\":\"" + jwt + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"" + refreshToken + "\"}"));
+            mockServer.start();
+
+            try {
+                val future = startOperation(new LoginRequest(
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of(ProfileName.mkUnsafe(profileName)),
+                    setAsDefault
+                ));
+
+                val authorizeUrl = waitForAuthorizeUrl(logins++);
+                assertThat(authorizeUrl).isNotNull();
+                sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
+
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+            } finally {
+                mockServer.stop(0);
+            }
+        }
+
+        private Optional<String> sessionTokenOf(String section) {
+            return AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupSection(section).flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY));
+        }
+
+        @Test
+        void relogin_under_the_same_name_with_no_default_updates_the_default_copy_of_that_login() {
+            loginAs("work", true, JWT_1, "refresh-1");
+            assertThat(sessionTokenOf("default")).hasValue(JWT_1);
+
+            loginAs("work", false, JWT_2, "refresh-2");
+
+            assertThat(sessionTokenOf("work")).hasValue(JWT_2);
+            assertThat(sessionTokenOf("default")).hasValue(JWT_2);
+
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+            assertThat(config.lookupSection("default").flatMap(s -> s.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))).hasValue("refresh-2");
+        }
+
+        @Test
+        void relogin_under_a_different_name_replaces_default_and_leaves_the_other_login_alone() {
+            loginAs("work", true, JWT_1, "refresh-1");
+
+            loginAs("other", true, JWT_2, "refresh-2");
+
+            assertThat(sessionTokenOf("default")).hasValue(JWT_2);
+            assertThat(sessionTokenOf("other")).hasValue(JWT_2);
+            assertThat(sessionTokenOf("work")).hasValue(JWT_1);
+        }
+
+        @Test
+        void relogin_under_a_different_name_with_no_default_leaves_the_other_login_alone() {
+            loginAs("work", true, JWT_1, "refresh-1");
+
+            loginAs("other", false, JWT_2, "refresh-2");
+
+            assertThat(sessionTokenOf("default")).hasValue(JWT_1);
+            assertThat(sessionTokenOf("work")).hasValue(JWT_1);
+            assertThat(sessionTokenOf("other")).hasValue(JWT_2);
+        }
+
+        @Test
+        void login_never_writes_both_token_keys_to_a_section() {
+            loginAs("work", true, JWT_1, "refresh-1");
+            loginAs("work", false, JWT_2, "refresh-2");
+
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+            for (val name : new String[] { "work", "default" }) {
+                assertThat(config.lookupSection(name).flatMap(s -> s.lookupKey(AstraConfig.TOKEN_KEY))).isEmpty();
+            }
+        }
+    }
+
+    @Nested
     class single_bearer_jwt {
 
         private static final String FAKE_JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.sig";
@@ -1144,7 +1307,7 @@ public class LoginCmdTest {
 
             try {
                 val future = startOperation(new LoginRequest(
-                    Optional.of("http://localhost:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("jwt-profile")),
                     true
                 ));
@@ -1161,6 +1324,257 @@ public class LoginCmdTest {
             } finally {
                 mockServer.stop(0);
             }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Test – discovery documents (RFC 8414, OpenID Connect) and the issuer check
+    // -----------------------------------------------------------------------------------------
+
+    @Nested
+    class discovery {
+        private static final String JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig";
+        private static final String OAUTH_WELL_KNOWN = "/.well-known/oauth-authorization-server";
+
+        /** A session service under the {@code /session} path, so the issuer has a path and both well-known forms differ. */
+        @SneakyThrows
+        private HttpServer sessionServer() {
+            val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/session" + AUTHORIZE_PATH, exchange -> {
+                exchange.getResponseHeaders().set("Location", "https://portal.test.example/consent");
+                respond(exchange, 302, "text/plain", "");
+            });
+            server.createContext("/session/token", exchange -> respond(exchange, 200, "application/json",
+                "{\"access_token\":\"" + JWT + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}"));
+            return server;
+        }
+
+        private static String base(HttpServer server) {
+            return "http://127.0.0.1:" + server.getAddress().getPort();
+        }
+
+        private static String metadata(HttpServer server, String issuer, String tokenPath) {
+            return "{\"issuer\":\"" + issuer + "\","
+                + "\"authorization_endpoint\":\"" + base(server) + "/session" + AUTHORIZE_PATH + "\","
+                + "\"token_endpoint\":\"" + base(server) + tokenPath + "\","
+                + "\"code_challenge_methods_supported\":[\"S256\"]}";
+        }
+
+        private static void serve(HttpServer server, String path, String body) {
+            server.createContext(path, exchange -> respond(exchange, 200, "application/json", body));
+        }
+
+        private Future<LoginResult> login(HttpServer server, String profile) {
+            return startOperation(new LoginRequest(
+                Optional.of(base(server) + "/session/v1/login"),
+                Optional.of(ProfileName.mkUnsafe(profile)),
+                false
+            ));
+        }
+
+        @SneakyThrows
+        private void assertLoginSucceeds(HttpServer server, String profile) {
+            val future = login(server, profile);
+            val authorizeUrl = waitForAuthorizeUrl();
+            assertThat(authorizeUrl).isNotNull();
+            sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
+            assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+        }
+
+        @Test
+        @SneakyThrows
+        void the_path_insertion_form_is_tried_first_and_its_token_endpoint_is_used() {
+            val server = sessionServer();
+            serve(server, OAUTH_WELL_KNOWN + "/session", metadata(server, base(server) + "/session", "/session/token"));
+            serve(server, "/session" + OAUTH_WELL_KNOWN, metadata(server, base(server) + "/session", "/session/not-served"));
+            server.start();
+
+            try {
+                assertLoginSucceeds(server, "insertion-profile");
+            } finally {
+                server.stop(0);
+            }
+        }
+
+        @Test
+        @SneakyThrows
+        void the_plain_form_is_used_when_the_path_insertion_form_is_missing() {
+            val server = sessionServer();
+            serve(server, "/session" + OAUTH_WELL_KNOWN, metadata(server, base(server) + "/session", "/session/token"));
+            server.start();
+
+            try {
+                assertLoginSucceeds(server, "plain-profile");
+            } finally {
+                server.stop(0);
+            }
+        }
+
+        @Test
+        @SneakyThrows
+        void openid_configuration_is_the_fallback() {
+            val server = sessionServer();
+            serve(server, "/session/.well-known/openid-configuration", metadata(server, base(server) + "/session", "/session/token"));
+            server.start();
+
+            try {
+                assertLoginSucceeds(server, "oidc-profile");
+            } finally {
+                server.stop(0);
+            }
+        }
+
+        @Test
+        @SneakyThrows
+        void a_document_whose_issuer_is_not_the_url_it_came_from_is_refused() {
+            val server = sessionServer();
+            serve(server, OAUTH_WELL_KNOWN + "/session", metadata(server, "https://elsewhere.example", "/session/token"));
+            server.start();
+
+            try {
+                assertThat(login(server, "bad-issuer-profile").get(10, TimeUnit.SECONDS))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .satisfies(e -> assertThat(e.message())
+                        .contains("names the issuer https://elsewhere.example")
+                        .contains("not " + base(server) + "/session"));
+                assertThat(ctx.rawOutput().stream().map(TestCliContext.OutputLine::unwrap)).noneMatch(l -> l.contains("127.0.0.1:"));
+            } finally {
+                server.stop(0);
+            }
+        }
+
+        @Test
+        @SneakyThrows
+        void missing_metadata_lists_every_url_that_was_tried() {
+            val server = sessionServer();
+            server.start();
+
+            try {
+                assertThat(login(server, "no-metadata-profile").get(10, TimeUnit.SECONDS))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .satisfies(e -> assertThat(e.message())
+                        .contains("no authorization server metadata was found")
+                        .contains(OAUTH_WELL_KNOWN + "/session (HTTP 404)")
+                        .contains("/session" + OAUTH_WELL_KNOWN + " (HTTP 404)")
+                        .contains("/session/.well-known/openid-configuration (HTTP 404)"));
+            } finally {
+                server.stop(0);
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Test – the grant stored with the profile
+    // -----------------------------------------------------------------------------------------
+
+    @Nested
+    class stored_grant {
+        private static final String DB = "https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com";
+
+        private static String jwtWithClaims(String claimsJson) {
+            return "eyJhbGciOiJSUzI1NiJ9."
+                + Base64.getUrlEncoder().withoutPadding().encodeToString(claimsJson.getBytes(StandardCharsets.UTF_8))
+                + ".sig";
+        }
+
+        /** Runs a full login whose token response is {@code tokenResponseJson}; returns the base URL of the mock server. */
+        @SneakyThrows
+        private String loginReturning(LoginRequestFactory requestFactory, String tokenResponseJson) {
+            val mockServer = newMockAuthServer();
+            mockServer.createContext("/v2/oauth/token", exchange -> respond(exchange, 200, "application/json", tokenResponseJson));
+            mockServer.start();
+            val base = "http://127.0.0.1:" + mockServer.getAddress().getPort();
+
+            try {
+                val future = startOperation(requestFactory.make(base + "/v1/login"));
+                val authorizeUrl = waitForAuthorizeUrl();
+                assertThat(authorizeUrl).isNotNull();
+                sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+            } finally {
+                mockServer.stop(0);
+            }
+            return base;
+        }
+
+        private interface LoginRequestFactory {
+            LoginRequest make(String loginUrl);
+        }
+
+        @Test
+        void records_what_was_requested_what_was_returned_and_the_endpoints() {
+            val jwt = jwtWithClaims("{\"aud\":[\"https://other.example/api\"],\"scp\":[\"astra:db:read\"],\"scope\":\"astra:db:read:1e609420\"}");
+
+            val base = loginReturning(
+                url -> new LoginRequest(
+                    Optional.of(url), Optional.of(ProfileName.mkUnsafe("grant-profile")), false,
+                    Optional.empty(), Optional.of(DB), Optional.of("astra:db:read astra:devops:db:read"), Optional.empty(), false
+                ),
+                "{\"access_token\":\"" + jwt + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"refresh-1\"}"
+            );
+
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+            val section = config.lookupSection("grant-profile").orElseThrow();
+            assertThat(section.lookupKey(AstraConfig.GRANT_REQUESTED_SCOPE_KEY)).hasValue("astra:db:read astra:devops:db:read");
+            assertThat(section.lookupKey(AstraConfig.GRANT_REQUESTED_RESOURCE_KEY)).hasValue(DB);
+            assertThat(section.lookupKey(AstraConfig.GRANT_SCOPE_KEY)).hasValue("astra:db:read");
+            assertThat(section.lookupKey(AstraConfig.GRANT_AUD_KEY)).hasValue("https://other.example/api");
+            assertThat(section.lookupKey(AstraConfig.GRANT_AUTHORIZE_ENDPOINT_KEY)).hasValue(base + "/v2/oauth/authorize");
+            assertThat(section.lookupKey(AstraConfig.GRANT_TOKEN_ENDPOINT_KEY)).hasValue(base + "/v2/oauth/token");
+            assertThat(section.lookupKey(AstraConfig.GRANT_REVOKE_ENDPOINT_KEY)).hasValue(base + "/v2/oauth/revoke");
+
+            assertThat(config.lookupLoginGrant(ProfileName.mkUnsafe("grant-profile"))).hasValueSatisfying(grant -> {
+                assertThat(grant.requestedResource()).hasValue(DB);
+                assertThat(grant.aud()).containsExactly("https://other.example/api");
+                assertThat(grant.aud()).doesNotContain(DB);
+            });
+        }
+
+        @Test
+        void falls_back_to_the_token_response_scope_and_leaves_unrequested_fields_empty() {
+            val jwt = jwtWithClaims("{\"sub\":\"user1\"}");
+
+            loginReturning(
+                url -> new LoginRequest(Optional.of(url), Optional.of(ProfileName.mkUnsafe("bare-grant-profile")), false),
+                "{\"access_token\":\"" + jwt + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"astra:db:read\"}"
+            );
+
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+            assertThat(config.lookupLoginGrant(ProfileName.mkUnsafe("bare-grant-profile"))).hasValueSatisfying(grant -> {
+                assertThat(grant.requestedScope()).isEmpty();
+                assertThat(grant.requestedResource()).isEmpty();
+                assertThat(grant.scope()).hasValue("astra:db:read");
+                assertThat(grant.aud()).isEmpty();
+            });
+        }
+
+        @Test
+        void the_default_copy_carries_the_grant_too() {
+            val jwt = jwtWithClaims("{\"aud\":\"https://other.example/api\",\"scp\":\"astra:db:read\"}");
+
+            loginReturning(
+                url -> new LoginRequest(Optional.of(url), Optional.of(ProfileName.mkUnsafe("grant-default")), true),
+                "{\"access_token\":\"" + jwt + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}"
+            );
+
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+            assertThat(config.lookupLoginGrant(ProfileName.DEFAULT)).isEqualTo(config.lookupLoginGrant(ProfileName.mkUnsafe("grant-default"))).isPresent();
+        }
+
+        @Test
+        void the_tokens_are_stored_apart_from_the_grant_keys() {
+            val jwt = jwtWithClaims("{\"scp\":\"astra:db:read\"}");
+
+            loginReturning(
+                url -> new LoginRequest(Optional.of(url), Optional.of(ProfileName.mkUnsafe("split-profile")), false),
+                "{\"access_token\":\"" + jwt + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"refresh-1\"}"
+            );
+
+            val section = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupSection("split-profile").orElseThrow();
+            val tokenKeys = java.util.List.of(AstraConfig.SESSION_TOKEN_KEY, AstraConfig.REFRESH_TOKEN_KEY, AstraConfig.TOKEN_EXPIRES_AT_KEY);
+            assertThat(section.pairs()).filteredOn(p -> tokenKeys.contains(p.key())).hasSize(3);
+            assertThat(section.pairs()).filteredOn(p -> p.key().startsWith("ASTRA_GRANT_")).isNotEmpty()
+                .allSatisfy(p -> assertThat(p.value()).doesNotContain(jwt).doesNotContain("refresh-1"));
         }
     }
 

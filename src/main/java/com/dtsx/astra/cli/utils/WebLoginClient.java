@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 import lombok.extern.slf4j.Slf4j;
 import lombok.val;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * HTTP client for OAuth token exchange, refresh, and revocation endpoints.
@@ -33,13 +34,17 @@ public class WebLoginClient {
     }
 
     private final String tokenUrl;
-    private final String revokeUrl;
+    private final @Nullable String revokeUrl;
     private final HttpClient client;
 
     public WebLoginClient(String baseUrl) {
-        val base = baseUrl.replaceAll("/+$", "");
-        this.tokenUrl = base + "/v2/oauth/token";
-        this.revokeUrl = base + "/v2/oauth/revoke";
+        this(baseUrl.replaceAll("/+$", "") + "/v2/oauth/token", baseUrl.replaceAll("/+$", "") + "/v2/oauth/revoke");
+    }
+
+    /** {@code revokeUrl} is null when the authorization server does not advertise a revocation endpoint. */
+    public WebLoginClient(String tokenUrl, @Nullable String revokeUrl) {
+        this.tokenUrl = tokenUrl;
+        this.revokeUrl = revokeUrl;
         this.client = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(20))
@@ -90,6 +95,10 @@ public class WebLoginClient {
      * Revokes a login on the server
      */
     public void revoke(String token, String clientId) {
+        if (revokeUrl == null) {
+            throw fail("The login server does not advertise a revocation endpoint.");
+        }
+
         val response = send(revokeUrl, Map.of("token", token, "client_id", clientId));
 
         if (response.statusCode() != 200) {

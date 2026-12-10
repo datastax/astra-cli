@@ -49,6 +49,21 @@ public class McpResourceUrlTest {
     }
 
     @Test
+    void database_url_is_the_endpoint_origin_without_path_query_or_host_case() {
+        assertThat(McpResourceUrl.databaseUrl("https://" + DB + ".apps.astra.datastax.com"))
+            .isEqualTo("https://" + DB + ".apps.astra.datastax.com");
+        assertThat(McpResourceUrl.databaseUrl(" https://" + DB.toUpperCase() + ".apps.astra-dev.datastax.com/api/json/v1/ks?x=1 "))
+            .isEqualTo("https://" + DB + ".apps.astra-dev.datastax.com");
+    }
+
+    @Test
+    void database_url_rejects_anything_that_is_not_an_https_astra_database_endpoint() {
+        assertThatThrownBy(() -> McpResourceUrl.databaseUrl("https://example.com"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Not a valid Astra database endpoint");
+    }
+
+    @Test
     void environment_follows_the_apps_domain_of_the_resource() {
         assertThat(McpResourceUrl.environmentOf("https://" + DB + ".apps.astra.datastax.com/v1/mcp")).isEqualTo(AstraEnvironment.PROD);
         assertThat(McpResourceUrl.environmentOf("https://" + DB + ".apps.astra-dev.datastax.com/v1/mcp")).isEqualTo(AstraEnvironment.DEV);
