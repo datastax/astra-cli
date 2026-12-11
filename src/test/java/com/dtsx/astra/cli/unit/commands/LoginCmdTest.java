@@ -409,7 +409,7 @@ public class LoginCmdTest {
 
         @Test
         @SneakyThrows
-        void warns_when_no_database_is_given() {
+        void notes_that_no_database_is_requested_when_none_is_given() {
             val mockServer = newMockAuthServer();
             mockServer.start();
 
@@ -422,8 +422,9 @@ public class LoginCmdTest {
 
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
-                assertThat(ctx.rawOutput().stream().map(TestCliContext.OutputLine::unwrap))
-                    .anyMatch(l -> l.contains("no --database was given"));
+                val output = ctx.rawOutput().stream().map(TestCliContext.OutputLine::unwrap).toList();
+                assertThat(output).anyMatch(l -> l.contains("no --database was given") && l.contains("choices in the browser decide"));
+                assertThat(output).noneMatch(l -> l.contains("not bound"));
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
                 future.get(10, TimeUnit.SECONDS);
             } finally {
@@ -1322,7 +1323,10 @@ public class LoginCmdTest {
         private static final String JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig";
         private static final String OAUTH_WELL_KNOWN = "/.well-known/oauth-authorization-server";
 
-        /** A session service under the {@code /session} path, so the issuer has a path and both well-known forms differ. */
+        /**
+         * A session service whose authorize and token endpoints sit under the {@code /session} path, while the issuer is
+         * the host-only origin and the metadata is served at the root.
+         */
         @SneakyThrows
         private HttpServer sessionServer() {
             val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -1363,20 +1367,21 @@ public class LoginCmdTest {
             val future = login(server, profile);
             val authorizeUrl = waitForAuthorizeUrl();
             assertThat(authorizeUrl).isNotNull();
+            mockIssuer = base(server); // the authorize URL sits under /session, the issuer is the host-only origin
             sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
             assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
         }
 
         @Test
         @SneakyThrows
-        void the_path_insertion_form_is_tried_first_and_its_token_endpoint_is_used() {
+        void the_metadata_is_read_from_the_root_and_the_token_endpoint_in_it_is_used() {
             val server = sessionServer();
-            serve(server, OAUTH_WELL_KNOWN + "/session", metadata(server, base(server) + "/session", "/session/token"));
+            serve(server, OAUTH_WELL_KNOWN, metadata(server, base(server), "/session/token"));
             serve(server, "/session" + OAUTH_WELL_KNOWN, metadata(server, base(server) + "/session", "/session/not-served"));
             server.start();
 
             try {
-                assertLoginSucceeds(server, "insertion-profile");
+                assertLoginSucceeds(server, "root-profile");
             } finally {
                 server.stop(0);
             }
@@ -1384,13 +1389,17 @@ public class LoginCmdTest {
 
         @Test
         @SneakyThrows
-        void the_plain_form_is_used_when_the_path_insertion_form_is_missing() {
+        void metadata_under_the_login_url_path_is_not_looked_up() {
             val server = sessionServer();
             serve(server, "/session" + OAUTH_WELL_KNOWN, metadata(server, base(server) + "/session", "/session/token"));
             server.start();
 
             try {
-                assertLoginSucceeds(server, "plain-profile");
+                assertThat(login(server, "path-only-profile").get(10, TimeUnit.SECONDS))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .satisfies(e -> assertThat(e.message())
+                        .contains("no authorization server metadata was found")
+                        .doesNotContain("/session" + OAUTH_WELL_KNOWN));
             } finally {
                 server.stop(0);
             }
@@ -1398,9 +1407,9 @@ public class LoginCmdTest {
 
         @Test
         @SneakyThrows
-        void openid_configuration_is_the_fallback() {
+        void openid_configuration_at_the_root_is_the_fallback() {
             val server = sessionServer();
-            serve(server, "/session/.well-known/openid-configuration", metadata(server, base(server) + "/session", "/session/token"));
+            serve(server, "/.well-known/openid-configuration", metadata(server, base(server), "/session/token"));
             server.start();
 
             try {
@@ -1414,7 +1423,7 @@ public class LoginCmdTest {
         @SneakyThrows
         void a_document_whose_issuer_is_not_the_url_it_came_from_is_refused() {
             val server = sessionServer();
-            serve(server, OAUTH_WELL_KNOWN + "/session", metadata(server, "https://elsewhere.example", "/session/token"));
+            serve(server, OAUTH_WELL_KNOWN, metadata(server, "https://elsewhere.example", "/session/token"));
             server.start();
 
             try {
@@ -1422,8 +1431,24 @@ public class LoginCmdTest {
                     .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
                     .satisfies(e -> assertThat(e.message())
                         .contains("names the issuer https://elsewhere.example")
-                        .contains("not " + base(server) + "/session"));
+                        .contains("not " + base(server)));
                 assertThat(ctx.rawOutput().stream().map(TestCliContext.OutputLine::unwrap)).noneMatch(l -> l.contains("127.0.0.1:"));
+            } finally {
+                server.stop(0);
+            }
+        }
+
+        @Test
+        @SneakyThrows
+        void an_issuer_that_only_differs_by_the_login_url_path_is_refused() {
+            val server = sessionServer();
+            serve(server, OAUTH_WELL_KNOWN, metadata(server, base(server) + "/session", "/session/token"));
+            server.start();
+
+            try {
+                assertThat(login(server, "path-issuer-profile").get(10, TimeUnit.SECONDS))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .satisfies(e -> assertThat(e.message()).contains("refusing to use it"));
             } finally {
                 server.stop(0);
             }
@@ -1440,9 +1465,8 @@ public class LoginCmdTest {
                     .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
                     .satisfies(e -> assertThat(e.message())
                         .contains("no authorization server metadata was found")
-                        .contains(OAUTH_WELL_KNOWN + "/session (HTTP 404)")
-                        .contains("/session" + OAUTH_WELL_KNOWN + " (HTTP 404)")
-                        .contains("/session/.well-known/openid-configuration (HTTP 404)"));
+                        .contains(OAUTH_WELL_KNOWN + " (HTTP 404)")
+                        .contains("/.well-known/openid-configuration (HTTP 404)"));
             } finally {
                 server.stop(0);
             }

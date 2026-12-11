@@ -146,8 +146,8 @@ public class LoginOperation implements Operation<LoginResult> {
             return new LoginError("--mcp needs --database to say which database's MCP server to use.");
         }
 
-        // RFC 8707: bind the token to the database (or its MCP server) via the resource parameter,
-        // sent on both the authorization and the token request.
+        // RFC 8707: request the database (or its MCP server) via the resource parameter, sent on both the authorization
+        // and the token request. The user's choices in the browser decide what the token is granted; the CLI does not control it.
         final Optional<String> resource;
         try {
             resource = request.resource().or(() -> request.database().map(request.mcp() ? McpResourceUrl::fromDatabaseEndpoint : McpResourceUrl::databaseUrl));
@@ -166,16 +166,16 @@ public class LoginOperation implements Operation<LoginResult> {
                 + "Use --name <other-profile> to log in under a different profile name.");
         }
 
-        val sessionBase = sessionBase();
-        ctx.log().debug("Login: profile=", profileName.unwrap(), " session-service=", sessionBase,
+        val issuer = issuerUrl();
+        ctx.log().debug("Login: profile=", profileName.unwrap(), " issuer=", issuer,
             " resource=", resource.orElse("<none>"), " scope=", scope.orElse("<none>"));
 
         final Discovery discovery;
         try {
-            discovery = fetchDiscovery(sessionBase);
+            discovery = fetchDiscovery(issuer);
         } catch (IOException | IllegalArgumentException e) {
             ctx.log().debug("Login: discovery failed: ", e.getMessage());
-            return new LoginError("Could not load the login server metadata from " + sessionBase + ": " + e.getMessage());
+            return new LoginError("Could not load the login server metadata for " + issuer + ": " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new LoginCancelled();
@@ -265,8 +265,8 @@ public class LoginOperation implements Operation<LoginResult> {
             }
 
             if (resource.isEmpty()) {
-                ctx.console().println("Warning: no --database was given, so this token is not bound to a database.");
-                ctx.console().println("Run login again with --database <endpoint> to bind it to one (add --mcp to use it with MCP).");
+                ctx.console().println("Note: no --database was given, so no database is requested on the login. Your choices in the browser decide what the token is granted.");
+                ctx.console().println("To request a database, run login again with --database <endpoint> (add --mcp for its MCP server).");
                 ctx.console().println();
             }
 
@@ -410,15 +410,9 @@ public class LoginOperation implements Operation<LoginResult> {
     /** The metadata fields this flow depends on. {@code revocationEndpoint} is null when the server advertises none. */
     private record Discovery(String issuer, String authorizationEndpoint, String tokenEndpoint, String revocationEndpoint) {}
 
-    /** RFC 8414 with the well-known path inserted, then appended to the issuer, then OpenID Connect discovery. */
+    /** The issuer is always a host-only origin (see {@link #issuerFor}), so these are the two addresses the spec lists for it. */
     private static List<String> discoveryUrls(String issuer) {
-        val uri = URI.create(issuer);
-        val origin = uri.getScheme() + "://" + uri.getRawAuthority();
-        val path = Optional.ofNullable(uri.getRawPath()).orElse("");
-
-        return path.isEmpty()
-            ? List.of(origin + OAUTH_METADATA_PATH, origin + OIDC_METADATA_PATH)
-            : List.of(origin + OAUTH_METADATA_PATH + path, issuer + OAUTH_METADATA_PATH, issuer + OIDC_METADATA_PATH);
+        return List.of(issuer + OAUTH_METADATA_PATH, issuer + OIDC_METADATA_PATH);
     }
 
     private static Discovery fetchDiscovery(String issuer) throws IOException, InterruptedException {
@@ -631,16 +625,30 @@ public class LoginOperation implements Operation<LoginResult> {
         return nonBlank(responseScope);
     }
 
-    /**
-     * Session-service base URL. {@code --login-url} / {@code ASTRA_LOGIN_URL} historically point at
-     * {@code .../v1/login}; strip the versioned path so we can address the discovery document. A trailing slash
-     * (including the issuer form {@code .../session-service/}) is removed so paths never end up as {@code //}.
-     */
-    private String sessionBase() {
-        val configured = request.loginBaseUrl()
+    private String issuerUrl() {
+        return issuerFor(request.loginBaseUrl()
             .or(() -> Optional.ofNullable(System.getenv("ASTRA_LOGIN_URL")))
-            .orElse(DEFAULT_LOGIN_URL);
-        return configured.replaceFirst("/v?[0-9]+/.*$", "").replaceAll("/+$", "");
+            .orElse(DEFAULT_LOGIN_URL));
+    }
+
+    /**
+     * The authorization server issuer is the host-only origin of the login URL, such as
+     * {@code https://host} for {@code https://host/session-service/v1/login}. The metadata is served at the root of
+     * that origin ({@code /.well-known/...}); the authorize, token and revoke endpoints may sit under a path, and
+     * the CLI reads them from the metadata, so the login URL's path is ignored. A value that is not an absolute URL
+     * is returned unchanged (minus trailing slashes) so discovery reports the error.
+     */
+    public static String issuerFor(String loginUrl) {
+        val trimmed = loginUrl.strip();
+        try {
+            val uri = URI.create(trimmed);
+            if (uri.getScheme() != null && uri.getRawAuthority() != null) {
+                return uri.getScheme() + "://" + uri.getRawAuthority();
+            }
+        } catch (IllegalArgumentException ignored) {
+            // fall through; discovery reports the unusable URL
+        }
+        return trimmed.replaceAll("/+$", "");
     }
 
     /** The page matching the final outcome; anything other than success or an error (including no outcome at all) is "not completed". */

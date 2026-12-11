@@ -53,7 +53,7 @@ public class AuthSwitchCmd extends AbstractOperationalCmd<SwitchResult> {
 
     @Option(
         names = { "--database" },
-        description = "Astra database endpoint to scope this login token to (e.g. https://<db-id>-<region>.apps.astra.datastax.com). Only used if a new login is needed.",
+        description = "Database endpoint (e.g. https://<db-id>-<region>.apps.astra.datastax.com) to request. Sent as the 'resource' on the login request; your choices in the browser decide what the token is granted. Only used if a new login is needed.",
         paramLabel = "ENDPOINT"
     )
     public Optional<String> $database = Optional.empty();

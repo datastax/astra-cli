@@ -38,7 +38,7 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
     command = "${cli.name} login --name my-org"
 )
 @Example(
-    comment = "Log in and scope token to a specific database",
+    comment = "Log in and request a specific database",
     command = "${cli.name} login --database https://<db-id>-<region>.apps.astra.datastax.com"
 )
 @Example(
@@ -61,7 +61,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Option(
         names = { "--database" },
-        description = "Astra database endpoint to scope this login token to (e.g. https://<db-id>-<region>.apps.astra.datastax.com). The database URL is sent as the RFC 8707 resource.",
+        description = "Database endpoint (e.g. https://<db-id>-<region>.apps.astra.datastax.com) to request. Sent as the 'resource' on the login request; your choices in the browser decide what the token is granted.",
         paramLabel = "ENDPOINT"
     )
     public Optional<String> $database = Optional.empty();
@@ -82,7 +82,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Option(
         names = { "--scope" },
-        description = "Space-delimited OAuth scopes to request, e.g. \"astra:db:read astra:devops:db:read\". Only sent when given. Without it, no scope is sent and the role you pick on the consent page decides.",
+        description = "Space-delimited OAuth scopes to request, e.g. \"astra:db:read astra:devops:db:read\". Sent as the 'scope' on the login request; your choices in the browser decide what the token is granted.",
         paramLabel = "SCOPES"
     )
     public Optional<String> $scope = Optional.empty();
