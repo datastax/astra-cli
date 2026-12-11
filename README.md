@@ -130,8 +130,8 @@ astra login [--name <profile>] [--no-default] [--database <endpoint> [--mcp]] [-
 ```
 
 - The organization and role are chosen in the browser. There is no role flag.
-- `--database <endpoint>` sends the database URL as the RFC 8707 `resource`. With `--mcp` it sends the database's MCP URL instead. `--scope` sends a space-delimited scope. The CLI sends these on request, but it does not assume the token's `aud` equals the requested resource; the server decides what the token is bound to.
-- The CLI finds the authorize, token and revocation endpoints from the login server's metadata (RFC 8414, falling back to OpenID Connect discovery) and checks the issuer. It stores them in the profile with what was requested and what was granted (`ASTRA_GRANT_*` keys in `.astrarc`). Tokens live in `.astrarc`; OS keychain storage is not part of this version.
+- `--database <endpoint>` sends the database URL as the RFC 8707 `resource`. With `--mcp` it sends the database's MCP URL instead. `--scope` sends a space-delimited scope. These are requests: your choices in the browser decide what the token is granted, and the CLI does not assume the token's `aud` equals the requested resource.
+- The CLI takes the host of the login URL (`--login-url` or `ASTRA_LOGIN_URL`) as the issuer, reads the login server's metadata from `/.well-known/oauth-authorization-server` at that host (falling back to `/.well-known/openid-configuration`), and refuses metadata whose `issuer` is not exactly that host. The authorize, token and revocation endpoints come from the metadata, so they may sit under a path. It stores them in the profile with what was requested and what was granted (`ASTRA_GRANT_*` keys in `.astrarc`). Tokens live in `.astrarc`; OS keychain storage is not part of this version.
 
 ### Token renewal
 
@@ -141,7 +141,7 @@ Renewal does not widen the grant: the login server re-issues the scope recorded 
 
 ### Logging out
 
-`astra logout [profile]` revokes the login at the stored revocation endpoint and removes the profile (and its default copy). The command says whether the server revoked the login, could not be reached, or no revocation endpoint was stored.
+`astra logout [profile]` destroys the AstraCS token linked to the browser login through the DevOps API, revokes the login's refresh token at the stored revocation endpoint, then removes the profile (and its default copy). A failure in either call is reported but never stops the local cleanup. The DevOps call is skipped, with the reason shown, when the access token has expired or is unreadable, or when the login has no linked AstraCS token. If neither call succeeds, the token stays valid until it expires. With `-o json` the output includes `revokedOnServer`, `astraCsTokenRevocation` and `refreshTokenRevocation`.
 
 ### Commands that need an AstraCS token
 
