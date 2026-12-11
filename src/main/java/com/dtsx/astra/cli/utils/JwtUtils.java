@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Reads claims of a JWT without verifying the token. This is only used to tell the user their login has run out
@@ -36,6 +37,24 @@ public final class JwtUtils {
             return result;
         } catch (Exception e) {
             return List.of();
+        }
+    }
+
+    /** The textual {@code sub} claim of {@code token}. Empty when {@code token} is not a readable JWT or has no textual {@code sub}. */
+    public static Optional<String> subject(String token) {
+        val parts = token.split("\\.");
+
+        if (parts.length != 3) {
+            return Optional.empty();
+        }
+
+        try {
+            val payload = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
+            val sub = JsonUtils.readTree(payload).path("sub");
+
+            return sub.isTextual() ? Optional.of(sub.asText()) : Optional.empty();
+        } catch (Exception e) {
+            return Optional.empty();
         }
     }
 

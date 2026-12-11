@@ -8,6 +8,7 @@ import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.help.Example;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.core.output.formats.OutputAll;
+import com.dtsx.astra.cli.gateways.token.ClientIdSecretsRevoker;
 import com.dtsx.astra.cli.operations.LogoutOperation;
 import com.dtsx.astra.cli.operations.LogoutOperation.*;
 import com.dtsx.astra.cli.operations.Operation;
@@ -16,6 +17,7 @@ import lombok.val;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Parameters;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -31,7 +33,7 @@ import static com.dtsx.astra.cli.utils.CollectionUtils.sequencedMapOf;
     description = {
         "Log out of an Astra session and revoke credentials",
         "",
-        "The login is revoked on the server and the profile is removed from your configuration file."
+        "The linked AstraCS token is destroyed through the DevOps API, the login is revoked on the server, and the profile is removed from your configuration file."
     }
 )
 @Example(
@@ -54,33 +56,49 @@ public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
     @Override
     public final OutputAll execute(Supplier<LogoutResult> result) {
         return switch (result.get()) {
-            case LoggedOut(var removed, var revocation) -> handleLoggedOut(removed, revocation);
+            case LoggedOut r -> handleLoggedOut(r);
             case ProfileNotFound(var name) -> throwProfileNotFound(name);
             case NotABrowserLogin(var name) -> throwNotABrowserLogin(name);
         };
     }
 
-    private OutputAll handleLoggedOut(List<ProfileName> removed, Revocation revocation) {
-        val names = removed.stream().map(ctx::highlight).collect(Collectors.joining(", "));
-        val noun = removed.size() == 1 ? "profile" : "profiles";
+    private OutputAll handleLoggedOut(LoggedOut r) {
+        val names = r.removedProfiles().stream().map(ctx::highlight).collect(Collectors.joining(", "));
+        val noun = r.removedProfiles().size() == 1 ? "profile" : "profiles";
 
-        val message = switch (revocation) {
-            case REVOKED -> "Logged out. Revoked the login on the server and removed %s %s.".formatted(noun, names);
-            case FAILED -> """
-              Removed %s %s from this machine, but the login could not be revoked on the server.
+        val lines = new ArrayList<String>();
+        lines.add("Logged out. Removed %s %s from this machine.".formatted(noun, names));
+        lines.add("");
 
-              Its token stays valid until it expires.
-            """.formatted(noun, names);
-            case NOT_ATTEMPTED -> """
-              Removed %s %s from this machine. The login was not revoked on the server because no revocation endpoint is stored for it.
+        lines.add(switch (r.astraCsRevocation()) {
+            case REVOKED -> "AstraCS token: destroyed through the DevOps API.";
+            case FAILED -> "AstraCS token: could not be destroyed through the DevOps API.";
+            case NOT_ATTEMPTED -> "AstraCS token: not destroyed through the DevOps API, " + switch (r.astraCsSkip()) {
+                case NO_LINKED_TOKEN -> "this login has no linked AstraCS token.";
+                case ACCESS_TOKEN_EXPIRED -> "the access token has expired.";
+                case UNREADABLE_ACCESS_TOKEN, NONE -> "the linked AstraCS token could not be read from the access token.";
+            };
+        });
 
-              Its token stays valid until it expires.
-            """.formatted(noun, names);
-        };
+        lines.add(switch (r.revocation()) {
+            case REVOKED -> "Refresh token: revoked at the login server.";
+            case FAILED -> "Refresh token: could not be revoked at the login server.";
+            case NOT_ATTEMPTED -> "Refresh token: not revoked at the login server, no revocation endpoint is stored for it.";
+        });
 
-        return OutputAll.response(message, sequencedMapOf(
-            "removedProfiles", removed.stream().map(ProfileName::unwrap).toList(),
-            "revokedOnServer", revocation == Revocation.REVOKED
+        if (!r.revokedOnServer()) {
+            lines.add("");
+            lines.add("Its token stays valid until it expires.");
+        } else if (r.astraCsRevocation() != Revocation.REVOKED) {
+            lines.add("");
+            lines.add("Revoking the refresh token should also expire the linked AstraCS token, but the CLI did not confirm it.");
+        }
+
+        return OutputAll.response(String.join("\n", lines), sequencedMapOf(
+            "removedProfiles", r.removedProfiles().stream().map(ProfileName::unwrap).toList(),
+            "revokedOnServer", r.revokedOnServer(),
+            "astraCsTokenRevocation", r.astraCsRevocation().name(),
+            "refreshTokenRevocation", r.revocation().name()
         ));
     }
 
@@ -113,6 +131,15 @@ public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
                     ctx.log().debug("Logout: the server revoked the login");
                 } catch (AstraCliException e) {
                     ctx.log().debug("Logout: the server could not revoke the login: ", e.getMessage());
+                    throw e;
+                }
+            },
+            (env, accessToken, clientId) -> {
+                try {
+                    ClientIdSecretsRevoker.revoke(env, accessToken, clientId);
+                    ctx.log().debug("Logout: the DevOps API destroyed the linked AstraCS token");
+                } catch (RuntimeException e) {
+                    ctx.log().debug("Logout: the DevOps API could not destroy the linked AstraCS token: ", e.getMessage());
                     throw e;
                 }
             }

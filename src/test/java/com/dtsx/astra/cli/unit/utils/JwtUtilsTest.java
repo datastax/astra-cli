@@ -51,4 +51,14 @@ public class JwtUtilsTest {
         assertThat(JwtUtils.isExpired("eyJhbGciOiJSUzI1NiJ9.not-base64!.sig", NOW)).isFalse();
         assertThat(JwtUtils.isExpired("AstraCS:abcdefghijklmnopqrstuvwx:0123456789", NOW)).isFalse();
     }
+
+    @Test
+    void subject_reads_the_sub_claim_and_is_empty_when_there_is_none() {
+        assertThat(JwtUtils.subject(jwtWithPayload("{\"sub\":\"client-1\"}"))).contains("client-1");
+        assertThat(JwtUtils.subject(jwtWithPayload("{\"sub\":\"\"}"))).contains("");
+        assertThat(JwtUtils.subject(jwtWithPayload("{\"aud\":\"x\"}"))).isEmpty();
+        assertThat(JwtUtils.subject(jwtWithPayload("{\"sub\":5}"))).isEmpty();
+        assertThat(JwtUtils.subject("eyJhbGciOiJSUzI1NiJ9.not-base64!.sig")).isEmpty();
+        assertThat(JwtUtils.subject("AstraCS:abcdefghijklmnopqrstuvwx:0123456789")).isEmpty();
+    }
 }
