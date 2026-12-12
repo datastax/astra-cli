@@ -33,7 +33,8 @@ com.datastax.astra.client.tables.definition.*
 
 # Pcu gateways
 com.dtsx.astra.sdk.pcu.domain.*
-com.dtsx.astra.sdk.pcu.domain.*
+# Abstract base class of PCUGroupCreationRequest/PCUGroupUpdateRequest; wildcards skip abstract classes
+com.dtsx.astra.sdk.pcu.domain.PCUGroupCreateUpdateRequest
 
 # Other misc Data API stuff
 com.datastax.astra.internal.api.[DataAPI.+]
