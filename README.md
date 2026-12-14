@@ -141,7 +141,7 @@ Renewal does not widen the grant: the login server re-issues the scope recorded 
 
 ### Logging out
 
-`astra logout [profile]` destroys the AstraCS token linked to the browser login through the DevOps API, revokes the login's refresh token at the stored revocation endpoint, then removes the profile (and its default copy). A failure in either call is reported but never stops the local cleanup. The DevOps call is skipped, with the reason shown, when the access token has expired or is unreadable, or when the login has no linked AstraCS token. If neither call succeeds, the token stays valid until it expires. With `-o json` the output includes `revokedOnServer`, `astraCsTokenRevocation` and `refreshTokenRevocation`.
+`astra logout [profile]` revokes the login's refresh token at the stored revocation endpoint (which also expires the linked AstraCS token on the server), then removes the profile (and its default copy). A failure at the server is reported but never stops the local cleanup. If the revoke call fails or no endpoint is stored, the token stays valid until it expires. With `-o json` the output includes `revokedOnServer` and `refreshTokenRevocation`.
 
 ### Commands that need an AstraCS token
 

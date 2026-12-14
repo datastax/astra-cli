@@ -8,7 +8,6 @@ import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.help.Example;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.core.output.formats.OutputAll;
-import com.dtsx.astra.cli.gateways.token.ClientIdSecretsRevoker;
 import com.dtsx.astra.cli.operations.LogoutOperation;
 import com.dtsx.astra.cli.operations.LogoutOperation.*;
 import com.dtsx.astra.cli.operations.Operation;
@@ -33,7 +32,7 @@ import static com.dtsx.astra.cli.utils.CollectionUtils.sequencedMapOf;
     description = {
         "Log out of an Astra session and revoke credentials",
         "",
-        "The linked AstraCS token is destroyed through the DevOps API, the login is revoked on the server, and the profile is removed from your configuration file."
+        "The login is revoked on the server (which also expires the linked AstraCS token), and the profile is removed from your configuration file."
     }
 )
 @Example(
@@ -70,34 +69,20 @@ public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
         lines.add("Logged out. Removed %s %s from this machine.".formatted(noun, names));
         lines.add("");
 
-        lines.add(switch (r.astraCsRevocation()) {
-            case REVOKED -> "AstraCS token: destroyed through the DevOps API.";
-            case FAILED -> "AstraCS token: could not be destroyed through the DevOps API.";
-            case NOT_ATTEMPTED -> "AstraCS token: not destroyed through the DevOps API, " + switch (r.astraCsSkip()) {
-                case NO_LINKED_TOKEN -> "this login has no linked AstraCS token.";
-                case ACCESS_TOKEN_EXPIRED -> "the access token has expired.";
-                case UNREADABLE_ACCESS_TOKEN, NONE -> "the linked AstraCS token could not be read from the access token.";
-            };
-        });
-
         lines.add(switch (r.revocation()) {
-            case REVOKED -> "Refresh token: revoked at the login server.";
-            case FAILED -> "Refresh token: could not be revoked at the login server.";
-            case NOT_ATTEMPTED -> "Refresh token: not revoked at the login server, no revocation endpoint is stored for it.";
+            case REVOKED -> "Refresh token revoked at the login server. The server also expires the linked AstraCS token.";
+            case FAILED -> "Refresh token: could not be revoked at the login server. The local login was removed, but the grant may still be active on the server.";
+            case NOT_ATTEMPTED -> "Refresh token: not revoked at the login server, no revocation endpoint is stored. The local login was removed, but the grant may still be active on the server.";
         });
 
         if (!r.revokedOnServer()) {
             lines.add("");
             lines.add("Its token stays valid until it expires.");
-        } else if (r.astraCsRevocation() != Revocation.REVOKED) {
-            lines.add("");
-            lines.add("Revoking the refresh token should also expire the linked AstraCS token, but the CLI did not confirm it.");
         }
 
         return OutputAll.response(String.join("\n", lines), sequencedMapOf(
             "removedProfiles", r.removedProfiles().stream().map(ProfileName::unwrap).toList(),
             "revokedOnServer", r.revokedOnServer(),
-            "astraCsTokenRevocation", r.astraCsRevocation().name(),
             "refreshTokenRevocation", r.revocation().name()
         ));
     }
@@ -131,15 +116,6 @@ public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
                     ctx.log().debug("Logout: the server revoked the login");
                 } catch (AstraCliException e) {
                     ctx.log().debug("Logout: the server could not revoke the login: ", e.getMessage());
-                    throw e;
-                }
-            },
-            (env, accessToken, clientId) -> {
-                try {
-                    ClientIdSecretsRevoker.revoke(env, accessToken, clientId);
-                    ctx.log().debug("Logout: the DevOps API destroyed the linked AstraCS token");
-                } catch (RuntimeException e) {
-                    ctx.log().debug("Logout: the DevOps API could not destroy the linked AstraCS token: ", e.getMessage());
                     throw e;
                 }
             }
