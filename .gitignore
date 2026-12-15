@@ -51,3 +51,6 @@ bin/
 /*fake*
 /.env
 /.direnv
+
+### ApprovalTests ###
+*.received.txt
