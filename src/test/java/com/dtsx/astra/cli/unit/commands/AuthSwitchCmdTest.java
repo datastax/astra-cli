@@ -136,7 +136,7 @@ public class AuthSwitchCmdTest {
     @Test
     void runs_the_browser_login_for_the_profile_when_its_token_has_expired() {
         createProfiles(DEFAULT, OTHER_VALID_JWT, STAGING, EXPIRED_JWT);
-        val login = new FakeLogin(new LoginSuccess(STAGING, true));
+        val login = new FakeLogin(new LoginSuccess(STAGING, true, Optional.empty(), Optional.empty()));
         val db = "https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com";
 
         val result = new AuthSwitchOperation(
@@ -162,7 +162,7 @@ public class AuthSwitchCmdTest {
             Optional.of("astra:db:read"), Optional.of("https://db.example"), Optional.empty(), List.of(),
             "https://auth.example/authorize", "https://auth.example/token", Optional.empty()
         )));
-        val login = new FakeLogin(new LoginSuccess(STAGING, true));
+        val login = new FakeLogin(new LoginSuccess(STAGING, true, Optional.empty(), Optional.empty()));
 
         runSwitch(Optional.of(STAGING), login);
 
@@ -179,7 +179,7 @@ public class AuthSwitchCmdTest {
             Optional.empty(), Optional.of("https://old-db.example"), Optional.empty(), List.of(),
             "https://auth.example/authorize", "https://auth.example/token", Optional.empty()
         )));
-        val login = new FakeLogin(new LoginSuccess(STAGING, true));
+        val login = new FakeLogin(new LoginSuccess(STAGING, true, Optional.empty(), Optional.empty()));
         val db = "https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com";
 
         new AuthSwitchOperation(ctx.get(), new SwitchRequest(Optional.empty(), Optional.of(STAGING), Optional.of(db)), login).execute();
@@ -193,7 +193,7 @@ public class AuthSwitchCmdTest {
     @Test
     void runs_the_browser_login_for_an_expired_default_profile() {
         createProfiles(DEFAULT, EXPIRED_JWT);
-        val login = new FakeLogin(new LoginSuccess(DEFAULT, true));
+        val login = new FakeLogin(new LoginSuccess(DEFAULT, true, Optional.empty(), Optional.empty()));
 
         val result = runSwitch(Optional.empty(), login);
 

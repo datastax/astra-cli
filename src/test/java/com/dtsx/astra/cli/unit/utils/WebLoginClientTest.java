@@ -104,8 +104,52 @@ public class WebLoginClientTest {
 
         assertThatThrownBy(() -> client.refresh("old-refresh", "astra-cli"))
             .isInstanceOf(AstraCliException.class)
-            .hasMessageContaining("invalid_grant")
+            .hasMessageContaining("expired or was revoked")
+            .hasMessageContaining("astra login")
             .hasMessageNotContaining("old-refresh");
+    }
+
+    @Test
+    void invalid_client_produces_a_readable_message() {
+        status = 401;
+        responseBody = "{\"error\":\"invalid_client\"}";
+
+        assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
+            .isInstanceOf(AstraCliException.class)
+            .hasMessageContaining("not recognized")
+            .hasMessageNotContaining("invalid_client");
+    }
+
+    @Test
+    void invalid_scope_produces_a_readable_message() {
+        status = 400;
+        responseBody = "{\"error\":\"invalid_scope\"}";
+
+        assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
+            .isInstanceOf(AstraCliException.class)
+            .hasMessageContaining("scope is not allowed")
+            .hasMessageNotContaining("invalid_scope");
+    }
+
+    @Test
+    void invalid_target_produces_a_readable_message() {
+        status = 400;
+        responseBody = "{\"error\":\"invalid_target\"}";
+
+        assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
+            .isInstanceOf(AstraCliException.class)
+            .hasMessageContaining("resource is not allowed")
+            .hasMessageNotContaining("invalid_target");
+    }
+
+    @Test
+    void error_description_is_appended_when_present() {
+        status = 400;
+        responseBody = "{\"error\":\"invalid_scope\",\"error_description\":\"astra:db:write not granted\"}";
+
+        assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
+            .isInstanceOf(AstraCliException.class)
+            .hasMessageContaining("astra:db:write not granted");
     }
 
     @Test
@@ -176,7 +220,8 @@ public class WebLoginClientTest {
 
         assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
             .isInstanceOf(AstraCliException.class)
-            .hasMessageContaining("invalid_grant")
+            .hasMessageContaining("expired or was revoked")
+            .hasMessageContaining("Authorization code is invalid")
             .hasMessageNotContaining("do-not-print");
     }
 

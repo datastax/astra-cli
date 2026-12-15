@@ -177,7 +177,7 @@ public class WebLoginRefresherTest {
 
     @Test
     void a_failed_refresh_of_an_expired_token_tells_the_user_to_log_in_again() {
-        server = (_) -> { throw new AstraCliException(INVALID_TOKEN, "Login failed: invalid_grant."); };
+        server = (_) -> { throw new AstraCliException(INVALID_TOKEN, "Your login has expired or was revoked. Run 'astra login' to log in again."); };
         val config = configWithLoginExpiringAt(NOW.minusSeconds(5));
 
         assertThatThrownBy(() -> refresher().refreshIfNeeded(config, WEB))
@@ -185,5 +185,32 @@ public class WebLoginRefresherTest {
             .hasMessageContaining("has expired")
             .satisfies(e -> assertThat(((AstraCliException) e).code()).isEqualTo(INVALID_TOKEN))
             .satisfies(e -> assertThat(e.getMessage()).doesNotContain("old-refresh").doesNotContain(OLD_JWT));
+    }
+
+    @Test
+    void invalid_grant_while_token_is_still_valid_tells_the_user_to_log_in_again() {
+        server = (_) -> { throw new AstraCliException(INVALID_TOKEN, "Your login has expired or was revoked. Run 'astra login' to log in again."); };
+        val config = configWithLoginExpiringAt(NOW.plusSeconds(30)); // about to expire (within margin), but still valid
+
+        assertThatThrownBy(() -> refresher().refreshIfNeeded(config, WEB))
+            .isInstanceOf(AstraCliException.class)
+            .hasMessageContaining("has expired")
+            .satisfies(e -> assertThat(((AstraCliException) e).code()).isEqualTo(INVALID_TOKEN));
+    }
+
+    @Test
+    void two_processes_refreshing_at_once_leave_exactly_one_valid_token_pair() {
+        // Both refreshers see an expired token; one acquires the lock first and refreshes.
+        // The second one, still holding a stale config view, re-reads the file after the lock
+        // and finds the token no longer due, so it skips and uses the already-refreshed token.
+        val configA = configWithLoginExpiringAt(NOW.plusSeconds(30));
+        val configB = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+
+        refresher().refreshIfNeeded(configA, WEB);
+        refresher().refreshIfNeeded(configB, WEB);
+
+        assertThat(refreshCalls).hasSize(1); // only one actual refresh call
+        assertThat(configB.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(NEW_JWT);
+        assertThat(configB.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))).hasValue("new-refresh");
     }
 }

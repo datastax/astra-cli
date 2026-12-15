@@ -25,6 +25,9 @@ import org.jetbrains.annotations.Nullable;
 @Slf4j
 public class WebLoginClient {
 
+    /** Substring present in the exception message when the server returns {@code invalid_grant}, used by the refresher to detect permanent failures. */
+    public static final String INVALID_GRANT_MARKER = "expired or was revoked";
+
     /** Result of the token call ({@code authorization_code} grant). {@code refreshToken} is null if the server sent none. */
     public record AccessToken(String token, long expiresIn, String refreshToken) {
         @Override
@@ -117,9 +120,23 @@ public class WebLoginClient {
             val error = text(json, "error");
             val description = text(json, "error_description");
             log.debug("WebLoginClient: token request failed — error={} description={}", error, description);
-            throw fail("Login failed" + (error != null ? ": " + error : "") + (description != null ? " (" + description + ")" : "") + ".");
+            throw fail(oauthErrorMessage(error, description));
         }
         return json;
+    }
+
+    static String oauthErrorMessage(String error, String description) {
+        if (error == null) {
+            return "Login failed.";
+        }
+        val base = switch (error) {
+            case "invalid_grant"  -> "Your login has expired or was revoked. Run 'astra login' to log in again.";
+            case "invalid_client" -> "Login failed: the client is not recognized or the redirect address is not allowed.";
+            case "invalid_scope"  -> "Login failed: the requested scope is not allowed.";
+            case "invalid_target" -> "Login failed: the requested resource is not allowed.";
+            default               -> "Login failed: " + error + ".";
+        };
+        return (description != null) ? base + " (" + description + ")" : base;
     }
 
     private HttpResponse<String> send(String url, Map<String, String> form) {

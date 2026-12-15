@@ -133,7 +133,7 @@ public class LoginOperation implements Operation<LoginResult> {
     }
 
     public sealed interface LoginResult {}
-    public record LoginSuccess(ProfileName profileName, boolean isDefault) implements LoginResult {}
+    public record LoginSuccess(ProfileName profileName, boolean isDefault, Optional<String> requestedScope, Optional<String> grantedScope) implements LoginResult {}
     public record LoginCancelled() implements LoginResult {}
     public record LoginError(String message) implements LoginResult {}
 
@@ -371,7 +371,7 @@ public class LoginOperation implements Operation<LoginResult> {
             throw e;
         }
 
-        return new LoginSuccess(profileName, request.setAsDefault());
+        return new LoginSuccess(profileName, request.setAsDefault(), scope, grant.scope());
     }
 
     // -----------------------------------------------------------------------------------------

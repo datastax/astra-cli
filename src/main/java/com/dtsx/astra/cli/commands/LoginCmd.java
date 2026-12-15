@@ -116,7 +116,25 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
             : "@|bold Profile|@ %s @|bold successfully created.|@"
                   .formatted(ctx.highlight(s.profileName().unwrap()));
 
-        return OutputHuman.response(msg, List.of(
+        val lines = new java.util.ArrayList<String>();
+        lines.add(msg);
+
+        s.grantedScope().ifPresent(granted -> {
+            s.requestedScope().ifPresentOrElse(
+                requested -> {
+                    if (requested.equals(granted)) {
+                        lines.add("Scope: " + granted);
+                    } else {
+                        lines.add("Requested scope: " + requested);
+                        lines.add("Granted scope:   " + granted);
+                        lines.add("The server granted a different scope than what was requested. Run 'astra login --scope ...' again if you need a different set.");
+                    }
+                },
+                () -> lines.add("Scope: " + granted)
+            );
+        });
+
+        return OutputHuman.response(String.join("\n", lines), List.of(
             new com.dtsx.astra.cli.core.output.Hint("Try it out!", "${cli.name} db list"),
             new com.dtsx.astra.cli.core.output.Hint("Manage your profiles", "${cli.name} config list")
         ));

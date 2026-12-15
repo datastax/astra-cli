@@ -96,7 +96,7 @@ public class WebLoginRefresher {
         } catch (AstraCliException e) {
             ctx.log().debug("Web login: could not renew the access token for profile ", profileName.unwrap(), " (current token still valid: ", String.valueOf(stillValid), "): ", e.getMessage());
 
-            if (stillValid) {
+            if (stillValid && !isGrantRevoked(e)) {
                 return; // the current token still works; try again on the next command
             }
             throw loginExpired(profileName);
@@ -110,6 +110,12 @@ public class WebLoginRefresher {
 
         config.modify((c) -> c.rotateWebTokens(login.refreshToken(), newAccessToken, newRefreshToken, newExpiresAt));
         ctx.log().debug("Web login: renewed the access token for profile ", profileName.unwrap());
+    }
+
+    /** True when the exception message describes a permanent auth failure (the refresh grant was revoked or expired). */
+    private static boolean isGrantRevoked(AstraCliException e) {
+        val msg = e.getMessage();
+        return msg != null && msg.contains(WebLoginClient.INVALID_GRANT_MARKER);
     }
 
     private static AstraCliException loginExpired(ProfileName profileName) {
