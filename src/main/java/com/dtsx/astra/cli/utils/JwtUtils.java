@@ -1,5 +1,6 @@
 package com.dtsx.astra.cli.utils;
 
+import lombok.experimental.UtilityClass;
 import lombok.val;
 
 import java.nio.charset.StandardCharsets;
@@ -12,8 +13,8 @@ import java.util.List;
  * Reads claims of a JWT without verifying the token. This is only used to tell the user their login has run out
  * and to pick a default MCP server; the server remains the authority on whether a token is valid.
  */
-public final class JwtUtils {
-    private JwtUtils() {}
+@UtilityClass
+public class JwtUtils {
 
     /** The {@code aud} claim of {@code token}, whether it is a string or an array. Empty when {@code token} is not a readable JWT. */
     public static List<String> audiences(String token) {
