@@ -3,6 +3,7 @@ package com.dtsx.astra.cli.commands;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.help.Example;
+import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.core.output.formats.OutputHuman;
 import com.dtsx.astra.cli.operations.LoginOperation;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginRequest;
@@ -125,8 +126,8 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
         });
 
         return OutputHuman.response(String.join("\n", lines), List.of(
-            new com.dtsx.astra.cli.core.output.Hint("Try it out!", "${cli.name} db list"),
-            new com.dtsx.astra.cli.core.output.Hint("Manage your profiles", "${cli.name} config list")
+            new Hint("Try it out!", "${cli.name} db list"),
+            new Hint("Manage your profiles", "${cli.name} config list")
         ));
     }
 

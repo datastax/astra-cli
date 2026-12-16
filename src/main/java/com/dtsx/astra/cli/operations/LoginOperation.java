@@ -4,11 +4,11 @@ import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
 import com.dtsx.astra.cli.core.config.ProfileName;
-import com.dtsx.astra.cli.core.datatypes.NEList;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
 import com.dtsx.astra.cli.utils.DatabaseUrlUtils;
 import com.dtsx.astra.cli.utils.JwtUtils;
+import com.dtsx.astra.cli.utils.WebLoginClient;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
@@ -365,7 +365,7 @@ public class LoginOperation implements Operation<LoginResult> {
             val tokenToRevoke = exchange.refreshToken() != null ? exchange.refreshToken() : exchange.accessToken();
             if (tokenToRevoke != null && discovery.revocationEndpoint() != null) {
                 try {
-                    new com.dtsx.astra.cli.utils.WebLoginClient(discovery.tokenEndpoint(), discovery.revocationEndpoint()).revoke(tokenToRevoke, CLIENT_ID);
+                    new WebLoginClient(discovery.tokenEndpoint(), discovery.revocationEndpoint()).revoke(tokenToRevoke, CLIENT_ID);
                 } catch (Exception revokeEx) {
                     ctx.log().debug("Failed to revoke token after local profile save failure: ", revokeEx.getMessage());
                 }
