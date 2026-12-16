@@ -1150,7 +1150,7 @@ public class LoginCmdTest {
         @SneakyThrows
         void refreshes_an_existing_session_profile_in_place() {
             AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
-                modCtx.createSessionProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT))
+                modCtx.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), null, null, AstraEnvironment.PROD)
             );
 
             assertThat(loginReturning("work", NEW_JWT)).isInstanceOf(LoginOperation.LoginSuccess.class);

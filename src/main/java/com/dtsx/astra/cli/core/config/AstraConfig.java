@@ -407,24 +407,12 @@ public class AstraConfig {
         }
 
         /**
-         * Creates a profile holding a browser-login session token and optional refresh token in ~/.astrarc.
+         * Creates a profile holding the access token of a browser login, plus its refresh token and expiry when the server issued them.
          */
-        public void createSessionProfile(ProfileName name, AstraToken sessionToken) {
-            createSessionProfile(name, sessionToken, null, null, PROD);
-        }
-
-        public void createSessionProfile(ProfileName name, AstraToken sessionToken, AstraEnvironment env) {
-            createSessionProfile(name, sessionToken, null, null, env);
-        }
-
         public void createWebProfile(ProfileName name, AstraToken accessToken, @Nullable String refreshToken, @Nullable Instant expiresAt, AstraEnvironment env) {
-            createSessionProfile(name, accessToken, refreshToken, expiresAt, env);
-        }
-
-        public void createSessionProfile(ProfileName name, AstraToken sessionToken, @Nullable String refreshToken, @Nullable Instant expiresAt, AstraEnvironment env) {
             iniTransforms.add(ini -> {
                 ini.addSection(name.unwrap(), new TreeMap<>() {{
-                    put(SESSION_TOKEN_KEY, sessionToken.unsafeUnwrap());
+                    put(SESSION_TOKEN_KEY, accessToken.unsafeUnwrap());
                     if (refreshToken != null && !refreshToken.isBlank()) {
                         put(REFRESH_TOKEN_KEY, refreshToken);
                     }

@@ -65,23 +65,6 @@ public class WebLoginClientTest {
     }
 
     @Test
-    void exchangeCodeForToken_sends_pkce_form_and_returns_token() {
-        responseBody = "{\"access_token\":\"jwt-value\",\"token_type\":\"Bearer\",\"expires_in\":900}";
-
-        val token = client.exchangeCodeForToken("the-code", "the-verifier", "astra-cli", "http://localhost:5555");
-
-        assertThat(requests).hasSize(1);
-        assertThat(requests.getFirst())
-            .containsEntry("grant_type", "authorization_code")
-            .containsEntry("code", "the-code")
-            .containsEntry("code_verifier", "the-verifier")
-            .containsEntry("client_id", "astra-cli")
-            .containsEntry("redirect_uri", "http://localhost:5555");
-        assertThat(token.token()).isEqualTo("jwt-value");
-        assertThat(token.expiresIn()).isEqualTo(900);
-    }
-
-    @Test
     void refresh_sends_the_refresh_grant_and_returns_the_rotated_refresh_token() {
         responseBody = "{\"access_token\":\"new-jwt\",\"expires_in\":900,\"refresh_token\":\"new-refresh\"}";
 
@@ -114,7 +97,7 @@ public class WebLoginClientTest {
         status = 401;
         responseBody = "{\"error\":\"invalid_client\"}";
 
-        assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
+        assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
             .isInstanceOf(AstraCliException.class)
             .hasMessageContaining("not recognized")
             .hasMessageNotContaining("invalid_client");
@@ -125,7 +108,7 @@ public class WebLoginClientTest {
         status = 400;
         responseBody = "{\"error\":\"invalid_scope\"}";
 
-        assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
+        assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
             .isInstanceOf(AstraCliException.class)
             .hasMessageContaining("scope is not allowed")
             .hasMessageNotContaining("invalid_scope");
@@ -136,7 +119,7 @@ public class WebLoginClientTest {
         status = 400;
         responseBody = "{\"error\":\"invalid_target\"}";
 
-        assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
+        assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
             .isInstanceOf(AstraCliException.class)
             .hasMessageContaining("resource is not allowed")
             .hasMessageNotContaining("invalid_target");
@@ -147,7 +130,7 @@ public class WebLoginClientTest {
         status = 400;
         responseBody = "{\"error\":\"invalid_scope\",\"error_description\":\"astra:db:write not granted\"}";
 
-        assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
+        assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
             .isInstanceOf(AstraCliException.class)
             .hasMessageContaining("astra:db:write not granted");
     }
@@ -206,19 +189,19 @@ public class WebLoginClientTest {
     }
 
     @Test
-    void exchangeCodeForToken_throws_when_access_token_missing_from_200() {
+    void refresh_throws_when_access_token_missing_from_200() {
         responseBody = "{\"token_type\":\"Bearer\"}";
 
-        assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
+        assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
             .isInstanceOf(AstraCliException.class);
     }
 
     @Test
-    void exchangeCodeForToken_surfaces_oauth_error_without_dumping_the_body() {
+    void refresh_surfaces_oauth_error_without_dumping_the_body() {
         status = 400;
         responseBody = "{\"error\":\"invalid_grant\",\"error_description\":\"Authorization code is invalid\",\"secret\":\"do-not-print\"}";
 
-        assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
+        assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
             .isInstanceOf(AstraCliException.class)
             .hasMessageContaining("expired or was revoked")
             .hasMessageContaining("Authorization code is invalid")
@@ -226,11 +209,11 @@ public class WebLoginClientTest {
     }
 
     @Test
-    void exchangeCodeForToken_failure_does_not_echo_the_token_field() {
+    void refresh_failure_does_not_echo_the_token_field() {
         status = 500;
         responseBody = "{\"error\":\"server_error\",\"access_token\":\"leak\"}";
 
-        assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
+        assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
             .isInstanceOf(AstraCliException.class)
             .hasMessageContaining("server_error")
             .hasMessageNotContaining("leak");
@@ -240,7 +223,7 @@ public class WebLoginClientTest {
     void unreadable_response_is_reported_as_an_error() {
         responseBody = "<html>not json</html>";
 
-        assertThatThrownBy(() -> client.exchangeCodeForToken("c", "v", "astra-cli", "http://localhost:1"))
+        assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
             .isInstanceOf(AstraCliException.class);
     }
 }

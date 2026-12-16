@@ -62,7 +62,7 @@ public class AuthSwitchCmdTest {
                 // what LoginOperation does on success: replace the profile and make it the default
                 AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx -> {
                     modCtx.deleteProfile(request.profileName().orElseThrow());
-                    modCtx.createSessionProfile(request.profileName().orElseThrow(), AstraToken.mkUnsafe(NEW_JWT));
+                    modCtx.createWebProfile(request.profileName().orElseThrow(), AstraToken.mkUnsafe(NEW_JWT), null, null, AstraEnvironment.PROD);
                     modCtx.setDefault(request.profileName().orElseThrow());
                 });
             }
@@ -78,7 +78,7 @@ public class AuthSwitchCmdTest {
                 val name = (ProfileName) nameAndTokenPairs[i];
                 val token = AstraToken.mkUnsafe((String) nameAndTokenPairs[i + 1]);
                 if (token.unsafeUnwrap().startsWith("eyJ")) {
-                    modCtx.createSessionProfile(name, token);
+                    modCtx.createWebProfile(name, token, null, null, AstraEnvironment.PROD);
                 } else {
                     modCtx.createProfile(name, token, AstraEnvironment.PROD);
                 }

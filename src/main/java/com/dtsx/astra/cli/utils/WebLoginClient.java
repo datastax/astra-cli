@@ -30,7 +30,7 @@ public class WebLoginClient {
     /** Substring present in the exception message when the server returns {@code invalid_grant}, used by the refresher to detect permanent failures. */
     public static final String INVALID_GRANT_MARKER = "expired or was revoked";
 
-    /** Result of the token call ({@code authorization_code} grant). {@code refreshToken} is null if the server sent none. */
+    /** Result of a refresh. {@code refreshToken} is null if the server sent none. */
     public record AccessToken(String token, long expiresIn, String refreshToken) {
         @Override
         public String toString() {
@@ -50,28 +50,6 @@ public class WebLoginClient {
             .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(20))
             .build();
-    }
-
-    /**
-     * Trades the code from the browser redirect (plus the PKCE verifier) for an access token. Only tests call this today:
-     * {@link com.dtsx.astra.cli.operations.LoginOperation} does its own exchange because it also sends the {@code resource}, which this method does not.
-     *
-     * @param code         authorization code from the loopback redirect
-     * @param codeVerifier raw PKCE verifier generated at login start
-     * @param clientId     OAuth client ID
-     * @param redirectUri  loopback redirect URI
-     * @return access token, expiry lifetime in seconds, and refresh token if issued
-     */
-    public AccessToken exchangeCodeForToken(String code, String codeVerifier, String clientId, String redirectUri) {
-        val body = Map.of(
-            "grant_type", "authorization_code",
-            "code", code,
-            "code_verifier", codeVerifier,
-            "client_id", clientId,
-            "redirect_uri", redirectUri
-        );
-
-        return toAccessToken(postForm(body));
     }
 
     /**
