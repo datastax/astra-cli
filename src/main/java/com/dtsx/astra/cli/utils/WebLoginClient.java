@@ -20,7 +20,7 @@ import lombok.val;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Talks to the token and revocation endpoints of the authorization server, so login, renewal and logout share one place
+ * Talks to the token and revocation endpoints of the authorization server, so renewal and logout share one place
  * that sends the form requests and turns OAuth errors into messages the user can act on.
  * The endpoint URLs come from the server metadata saved with the profile; nothing is hardcoded.
  */
@@ -53,7 +53,8 @@ public class WebLoginClient {
     }
 
     /**
-     * Completes a login: trades the code from the browser redirect (plus the PKCE verifier) for the tokens that become the profile.
+     * Trades the code from the browser redirect (plus the PKCE verifier) for an access token. Only tests call this today:
+     * {@link com.dtsx.astra.cli.operations.LoginOperation} does its own exchange because it also sends the {@code resource}, which this method does not.
      *
      * @param code         authorization code from the loopback redirect
      * @param codeVerifier raw PKCE verifier generated at login start
