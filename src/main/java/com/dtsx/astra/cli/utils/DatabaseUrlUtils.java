@@ -1,6 +1,7 @@
 package com.dtsx.astra.cli.utils;
 
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
+import lombok.experimental.UtilityClass;
 import lombok.val;
 
 import java.net.URI;
@@ -11,27 +12,15 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Derives the URL of an Astra database ({@code https://<db-id>-<region>.apps.<astra domain>}) and its MCP server URL
- * ({@code <database url>/api/json/v1/mcp}) from the database endpoint.
+ * Derives the URL of an Astra database ({@code https://<db-id>-<region>.apps.<astra domain>}) from the database endpoint.
  */
-public final class McpResourceUrl {
-    private static final String MCP_PATH = "/api/json/v1/mcp";
-
+@UtilityClass
+public class DatabaseUrlUtils {
     private static final Pattern DB_ID_AND_REGION = Pattern.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9a-z-]+");
 
-    private McpResourceUrl() {}
-
     /**
-     * Only https endpoints under a known Astra apps domain are accepted, so the result can't point at an arbitrary host.
-     *
-     * @throws IllegalArgumentException if {@code endpoint} is not a database endpoint
-     */
-    public static String fromDatabaseEndpoint(String endpoint) {
-        return databaseUrl(endpoint) + MCP_PATH;
-    }
-
-    /**
-     * The database URL, with no path, under the same rules as {@link #fromDatabaseEndpoint}.
+     * The database URL, with no path. Only https endpoints under a known Astra apps domain are accepted,
+     * so the result can't point at an arbitrary host.
      *
      * @throws IllegalArgumentException if {@code endpoint} is not a database endpoint
      */

@@ -41,10 +41,6 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
     comment = "Log in and request a specific database",
     command = "${cli.name} login --database https://<db-id>-<region>.apps.astra.datastax.com"
 )
-@Example(
-    comment = "Log in for a database's MCP server",
-    command = "${cli.name} login --database https://<db-id>-<region>.apps.astra.datastax.com --mcp"
-)
 public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
     @Option(
         names = { "--name" },
@@ -65,12 +61,6 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
         paramLabel = "ENDPOINT"
     )
     public Optional<String> $database = Optional.empty();
-
-    @Option(
-        names = { "--mcp" },
-        description = "With --database, send the database's MCP server URL as the resource instead of the database URL."
-    )
-    public boolean $mcp = false;
 
     @Option(
         names = { "--resource" },
@@ -106,7 +96,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Override
     protected Operation<LoginResult> mkOperation() {
-        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database, $scope, $mcp));
+        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database, $scope));
     }
 
     private OutputHuman handleSuccess(LoginOperation.LoginSuccess s) {

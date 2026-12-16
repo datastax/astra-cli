@@ -549,35 +549,6 @@ public class LoginCmdTest {
         }
 
         @Test
-        void mcp_flag_sends_the_mcp_url_of_the_database() {
-            val params = loginAndCaptureTokenRequest(
-                url -> new LoginRequest(
-                    Optional.of(url), Optional.of(ProfileName.mkUnsafe("mcp-profile")), false,
-                    Optional.empty(),
-                    Optional.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com"),
-                    Optional.empty(), true
-                ),
-                authorizeUrl -> assertThat(queryParam(authorizeUrl, "resource"))
-                    .isEqualTo("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com/api/json/v1/mcp")
-            );
-
-            assertThat(params).containsEntry("resource", "https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com/api/json/v1/mcp");
-        }
-
-        @Test
-        @SneakyThrows
-        void mcp_flag_without_a_database_is_an_error() {
-            val future = startOperation(new LoginRequest(
-                Optional.of("http://127.0.0.1:1/v1/login"), Optional.of(ProfileName.mkUnsafe("mcp-nodb-profile")), false,
-                Optional.empty(), Optional.empty(), Optional.empty(), true
-            ));
-
-            assertThat(future.get(10, TimeUnit.SECONDS))
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
-                .satisfies(e -> assertThat(e.message()).contains("--mcp").contains("--database"));
-        }
-
-        @Test
         void no_role_is_ever_sent_on_the_authorize_request() {
             loginAndCaptureTokenRequest(
                 url -> new LoginRequest(Optional.of(url), Optional.of(ProfileName.mkUnsafe("norole-profile")), false),
@@ -1518,7 +1489,7 @@ public class LoginCmdTest {
             val base = loginReturning(
                 url -> new LoginRequest(
                     Optional.of(url), Optional.of(ProfileName.mkUnsafe("grant-profile")), false,
-                    Optional.empty(), Optional.of(DB), Optional.of("astra:db:read astra:devops:db:read"), false
+                    Optional.empty(), Optional.of(DB), Optional.of("astra:db:read astra:devops:db:read")
                 ),
                 "{\"access_token\":\"" + jwt + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"refresh-1\"}"
             );

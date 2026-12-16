@@ -126,11 +126,11 @@ Each profile holds one kind of credential:
 ### Logging in with the browser
 
 ```bash
-astra login [--name <profile>] [--no-default] [--database <endpoint> [--mcp]] [--scope "<scopes>"]
+astra login [--name <profile>] [--no-default] [--database <endpoint>] [--scope "<scopes>"]
 ```
 
 - The organization and role are chosen in the browser. There is no role flag.
-- `--database <endpoint>` sends the database URL as the RFC 8707 `resource`. With `--mcp` it sends the database's MCP URL instead. `--scope` sends a space-delimited scope. These are requests: your choices in the browser decide what the token is granted, and the CLI does not assume the token's `aud` equals the requested resource.
+- `--database <endpoint>` sends the database URL as the RFC 8707 `resource`. `--scope` sends a space-delimited scope. These are requests: your choices in the browser decide what the token is granted, and the CLI does not assume the token's `aud` equals the requested resource.
 - The CLI takes the host of the login URL (`--login-url` or `ASTRA_LOGIN_URL`) as the issuer, reads the login server's metadata from `/.well-known/oauth-authorization-server` at that host (falling back to `/.well-known/openid-configuration`), and refuses metadata whose `issuer` is not exactly that host. The authorize, token and revocation endpoints come from the metadata, so they may sit under a path. It stores them in the profile with what was requested and what was granted (`ASTRA_GRANT_*` keys in `.astrarc`). Tokens live in `.astrarc`; OS keychain storage is not part of this version.
 
 ### Token renewal

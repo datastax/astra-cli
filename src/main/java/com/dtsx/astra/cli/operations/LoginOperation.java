@@ -7,8 +7,8 @@ import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.datatypes.NEList;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
+import com.dtsx.astra.cli.utils.DatabaseUrlUtils;
 import com.dtsx.astra.cli.utils.JwtUtils;
-import com.dtsx.astra.cli.utils.McpResourceUrl;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
@@ -105,8 +105,7 @@ public class LoginOperation implements Operation<LoginResult> {
     private final LoginRequest request;
 
     /**
-     * {@code resource} overrides the one derived from the {@code database} endpoint, which is the database URL, or its MCP URL
-     * with {@code mcp}; with neither, no resource is sent.
+     * {@code resource} overrides the one derived from the {@code database} endpoint, which is the database URL; with neither, no resource is sent.
      * {@code scope} is the space-delimited scope to request; when empty no {@code scope} is sent and the role picked on the consent page decides.
      * There is no role option: the session-service reads no role on authorize, the role is picked on the consent page.
      */
@@ -116,13 +115,8 @@ public class LoginOperation implements Operation<LoginResult> {
         boolean setAsDefault,
         Optional<String> resource,
         Optional<String> database,
-        Optional<String> scope,
-        boolean mcp
+        Optional<String> scope
     ) {
-        public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> resource, Optional<String> database, Optional<String> scope) {
-            this(loginBaseUrl, profileName, setAsDefault, resource, database, scope, false);
-        }
-
         public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> resource, Optional<String> database) {
             this(loginBaseUrl, profileName, setAsDefault, resource, database, Optional.empty());
         }
@@ -142,15 +136,11 @@ public class LoginOperation implements Operation<LoginResult> {
 
     @Override
     public LoginResult execute() {
-        if (request.mcp() && request.database().isEmpty()) {
-            return new LoginError("--mcp needs --database to say which database's MCP server to use.");
-        }
-
-        // RFC 8707: request the database (or its MCP server) via the resource parameter, sent on both the authorization
+        // RFC 8707: request the database via the resource parameter, sent on both the authorization
         // and the token request. The user's choices in the browser decide what the token is granted; the CLI does not control it.
         final Optional<String> resource;
         try {
-            resource = request.resource().or(() -> request.database().map(request.mcp() ? McpResourceUrl::fromDatabaseEndpoint : McpResourceUrl::databaseUrl));
+            resource = request.resource().or(() -> request.database().map(DatabaseUrlUtils::databaseUrl));
         } catch (IllegalArgumentException e) {
             return new LoginError(e.getMessage());
         }
@@ -266,7 +256,7 @@ public class LoginOperation implements Operation<LoginResult> {
 
             if (resource.isEmpty()) {
                 ctx.console().println("Note: no --database was given, so no database is requested on the login. Your choices in the browser decide what the token is granted.");
-                ctx.console().println("To request a database, run login again with --database <endpoint> (add --mcp for its MCP server).");
+                ctx.console().println("To request a database, run login again with --database <endpoint>.");
                 ctx.console().println();
             }
 
@@ -330,7 +320,7 @@ public class LoginOperation implements Operation<LoginResult> {
         }
         val token = AstraToken.mkUnsafe(exchange.accessToken());
 
-        val env = resource.map(McpResourceUrl::environmentOf).orElse(AstraEnvironment.PROD);
+        val env = resource.map(DatabaseUrlUtils::environmentOf).orElse(AstraEnvironment.PROD);
         val config = AstraConfig.readAstraConfigFile(ctx, null, true);
         val expiresAt = exchange.expiresIn() != null ? Instant.now().plusSeconds(exchange.expiresIn()) : null;
 

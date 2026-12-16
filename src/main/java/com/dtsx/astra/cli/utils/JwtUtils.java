@@ -10,8 +10,8 @@ import java.util.Base64;
 import java.util.List;
 
 /**
- * Reads claims of a JWT without verifying the token. This is only used to tell the user their login has run out
- * and to pick a default MCP server; the server remains the authority on whether a token is valid.
+ * Reads claims of a JWT without verifying the token. This is only used to tell the user their login has run out;
+ * the server remains the authority on whether a token is valid.
  */
 @UtilityClass
 public class JwtUtils {
