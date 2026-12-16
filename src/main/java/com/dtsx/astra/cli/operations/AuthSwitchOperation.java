@@ -15,7 +15,8 @@ import java.util.Optional;
 import java.util.function.Function;
 
 /**
- * Makes a profile the active (default) one.
+ * Lets the user move between profiles without re-logging in when they don't have to: makes a profile the active (default) one,
+ * and only goes through the browser when that profile's login has expired and could not be renewed.
  *
  * <ul>
  *   <li>If the target profile's stored token has not expired (or is an AstraCS token, which has no expiry), it is made

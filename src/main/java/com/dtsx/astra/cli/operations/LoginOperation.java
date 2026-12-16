@@ -43,8 +43,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Browser login using the OAuth 2.0 Authorization Code flow with PKCE (RFC 7636, S256) and a
- * loopback redirect (RFC 8252).
+ * Logs the user in through the browser so the CLI gets a short-lived, renewable OAuth token instead of a static AstraCS token.
+ * The result is a profile in the config file holding the token, its refresh token and the {@link LoginGrant} needed to renew and revoke it later.
+ * <p>
+ * Uses the OAuth 2.0 Authorization Code flow with PKCE (RFC 7636, S256) and a loopback redirect (RFC 8252):
  *
  * <ol>
  *   <li>Read the authorization server metadata (RFC 8414, then OpenID Connect discovery) and check its {@code issuer} against the URL it came from.</li>
@@ -105,9 +107,15 @@ public class LoginOperation implements Operation<LoginResult> {
     private final LoginRequest request;
 
     /**
-     * {@code resource} overrides the one derived from the {@code database} endpoint, which is the database URL; with neither, no resource is sent.
-     * {@code scope} is the space-delimited scope to request; when empty no {@code scope} is sent and the role picked on the consent page decides.
-     * There is no role option: the session-service reads no role on authorize, the role is picked on the consent page.
+     * What the user asked for with {@code astra login}. Everything here is a request; the choices made in the browser decide what is granted.
+     *
+     * @param loginBaseUrl Overrides the login URL (otherwise {@code ASTRA_LOGIN_URL}, then the production login); its origin is the issuer the authorization server metadata must match.
+     * @param profileName  Profile to create or overwrite. Empty means {@code default}.
+     * @param setAsDefault Whether the new profile also becomes the default profile.
+     * @param resource     RFC 8707 resource indicator to send. Overrides the one derived from {@code database}; with neither, no resource is sent.
+     * @param database     Database endpoint to request; the database URL derived from it is sent as the {@code resource}.
+     * @param scope        Space-delimited scope to request; when empty no {@code scope} is sent and the role picked on the consent page decides.
+     *                     There is no role option: the session-service reads no role on authorize.
      */
     public record LoginRequest(
         Optional<String> loginBaseUrl,
@@ -126,9 +134,13 @@ public class LoginOperation implements Operation<LoginResult> {
         }
     }
 
+    /** Outcome of {@link #execute()}. */
     public sealed interface LoginResult {}
+    /** The profile was saved; {@code requestedScope} and {@code grantedScope} let the caller show when the browser choices narrowed the request. */
     public record LoginSuccess(ProfileName profileName, boolean isDefault, Optional<String> requestedScope, Optional<String> grantedScope) implements LoginResult {}
+    /** The browser step was not completed in time, or the thread was interrupted. */
     public record LoginCancelled() implements LoginResult {}
+    /** Login failed; {@code message} says why and is safe to show to the user. */
     public record LoginError(String message) implements LoginResult {}
 
     /** What the loopback server captured from the browser redirect. */

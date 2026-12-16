@@ -16,7 +16,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.val;
 
 /**
- * Logs out of an OAuth session: revokes the refresh token at the session-service, then deletes the local profile.
+ * Ends a browser login so a stolen config file or copied token stops working: revokes the refresh token at the
+ * session-service, then deletes the local profile (and the copies of it, such as the default profile).
  * <p>
  * Revoking the refresh token at session-service also expires the linked AstraCS token (checked in
  * {@code oauth_revoke.go} / {@code oauth_token.go}, not against a deployed server).

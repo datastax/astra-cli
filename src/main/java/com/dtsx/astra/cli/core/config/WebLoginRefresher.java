@@ -21,7 +21,8 @@ import static com.dtsx.astra.cli.core.output.ExitCode.INVALID_TOKEN;
 import static com.dtsx.astra.cli.core.output.ExitCode.IO_ISSUE;
 
 /**
- * Renews the access token of an OAuth login profile shortly before it expires.
+ * Keeps a browser login usable without the user logging in again: renews the access token of an OAuth login profile
+ * shortly before it expires, so commands never send a token that is about to be rejected.
  * <p>
  * Serializes refreshes across processes using a file lock to ensure only one process updates the stored tokens at a time.
  * <p>
@@ -49,12 +50,16 @@ public class WebLoginRefresher {
         );
     }
 
-    /** Does nothing unless the profile came from a browser login and its access token is (about to be) expired. */
+    /**
+     * Renews the profile's access token and rotated refresh token in the config file if it is within {@link #REFRESH_MARGIN} of expiring.
+     * Does nothing for profiles that did not come from a browser login. Throws {@link AstraCliException} telling the user to log in again
+     * when the token can no longer be renewed.
+     */
     public void refreshIfNeeded(AstraConfig config, ProfileName profileName) {
         refreshIfNeeded(config, profileName, REFRESH_MARGIN);
     }
 
-    /** Like {@link #refreshIfNeeded(AstraConfig, ProfileName)}, but renews any token with less than {@code minRemaining} left. */
+    /** Like {@link #refreshIfNeeded(AstraConfig, ProfileName)}, but renews any token with less than {@code minRemaining} left, for long-running commands. */
     public void refreshIfNeeded(AstraConfig config, ProfileName profileName, Duration minRemaining) {
         if (!isDue(config, profileName, minRemaining)) {
             return;

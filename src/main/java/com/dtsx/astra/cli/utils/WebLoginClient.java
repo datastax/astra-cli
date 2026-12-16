@@ -20,7 +20,9 @@ import lombok.val;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * HTTP client for OAuth token exchange, refresh, and revocation endpoints.
+ * Talks to the token and revocation endpoints of the authorization server, so login, renewal and logout share one place
+ * that sends the form requests and turns OAuth errors into messages the user can act on.
+ * The endpoint URLs come from the server metadata saved with the profile; nothing is hardcoded.
  */
 @Slf4j
 public class WebLoginClient {
@@ -51,7 +53,7 @@ public class WebLoginClient {
     }
 
     /**
-     * Exchanges the authorization code and PKCE verifier for an access token.
+     * Completes a login: trades the code from the browser redirect (plus the PKCE verifier) for the tokens that become the profile.
      *
      * @param code         authorization code from the loopback redirect
      * @param codeVerifier raw PKCE verifier generated at login start
@@ -72,7 +74,10 @@ public class WebLoginClient {
     }
 
     /**
-     * Exchanges a refresh token for a new access token and rotated refresh token.
+     * Renews a login: trades a refresh token for a new access token. The refresh token may be rotated, so callers must save
+     * {@link AccessToken#refreshToken()} when it is not null.
+     *
+     * @throws AstraCliException with {@link #INVALID_GRANT_MARKER} in the message when the login expired or was revoked
      */
     public AccessToken refresh(String refreshToken, String clientId) {
         return toAccessToken(postForm(Map.of(
@@ -91,7 +96,9 @@ public class WebLoginClient {
     }
 
     /**
-     * Revokes a login on the server
+     * Logs out on the server: revokes a refresh token (and with it the whole login) so it can no longer be used.
+     *
+     * @throws AstraCliException if the server advertises no revocation endpoint or does not answer with HTTP 200
      */
     public void revoke(String token, String clientId) {
         if (revokeUrl == null) {
