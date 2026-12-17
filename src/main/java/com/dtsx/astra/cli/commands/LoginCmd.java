@@ -9,10 +9,12 @@ import com.dtsx.astra.cli.operations.LoginOperation;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginRequest;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
 import com.dtsx.astra.cli.operations.Operation;
+import com.dtsx.astra.cli.utils.ShellUtils;
 import lombok.val;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -97,7 +99,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Override
     protected Operation<LoginResult> mkOperation() {
-        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database, $scope));
+        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database, $scope), ShellUtils::openURL);
     }
 
     private OutputHuman handleSuccess(LoginOperation.LoginSuccess s) {
@@ -107,7 +109,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
             : "@|bold Profile|@ %s @|bold successfully created.|@"
                   .formatted(ctx.highlight(s.profileName().unwrap()));
 
-        val lines = new java.util.ArrayList<String>();
+        val lines = new ArrayList<String>();
         lines.add(msg);
 
         s.grantedScope().ifPresent(granted -> {

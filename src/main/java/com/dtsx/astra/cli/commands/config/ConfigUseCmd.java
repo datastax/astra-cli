@@ -48,17 +48,9 @@ public class ConfigUseCmd extends AbstractConfigCmd<ConfigUseResult> {
     public final OutputAll execute(Supplier<ConfigUseResult> result) {
         return switch (result.get()) {
             case ProfileSetAsDefault(var profileName) -> OutputAll.response("Default profile set to " + ctx.highlight(profileName) + ".");
-            case ProfileNotFound(var profileName) -> throwProfileNotFound(profileName);
+            case ProfileNotFound(var profileName) -> throw profileNotFound(profileName);
             case CantUseDefault() -> throwCantUseDefault();
         };
-    }
-
-    private <T> T throwProfileNotFound(ProfileName profileName) {
-        throw new AstraCliException(PROFILE_NOT_FOUND, """
-          @|bold,red Error: A profile with the name '%s' could not be found.|@
-        """.formatted(profileName), List.of(
-            new Hint("See your existing profiles", "${cli.name} config list")
-        ));
     }
 
     private <T> T throwCantUseDefault() {

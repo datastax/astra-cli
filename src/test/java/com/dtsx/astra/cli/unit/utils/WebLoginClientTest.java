@@ -1,6 +1,8 @@
 package com.dtsx.astra.cli.unit.utils;
 
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
+import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
+import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.cli.utils.WebLoginClient;
 import com.sun.net.httpserver.HttpServer;
 import lombok.val;
@@ -9,7 +11,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -23,6 +27,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class WebLoginClientTest {
     private HttpServer server;
     private WebLoginClient client;
+
+    @UseTestCtx(fs = "jimfs")
+    private TestCliContext ctx;
 
     private final List<Map<String, String>> requests = new ArrayList<>();
     private int status = 200;
@@ -47,7 +54,7 @@ public class WebLoginClientTest {
         });
         server.start();
         val base = "http://127.0.0.1:" + server.getAddress().getPort();
-        client = new WebLoginClient(base + "/v2/oauth/token", base + "/v2/oauth/revoke");
+        client = new WebLoginClient(ctx.get(), base + "/v2/oauth/token", base + "/v2/oauth/revoke");
     }
 
     @AfterEach
@@ -76,7 +83,7 @@ public class WebLoginClientTest {
             "client_id", "astra-cli"
         ));
         assertThat(token.token()).isEqualTo("new-jwt");
-        assertThat(token.expiresIn()).isEqualTo(900);
+        assertThat(token.expiresIn()).isEqualTo(900L);
         assertThat(token.refreshToken()).isEqualTo("new-refresh");
     }
 
@@ -86,7 +93,7 @@ public class WebLoginClientTest {
         responseBody = "{\"error\":\"invalid_grant\"}";
 
         assertThatThrownBy(() -> client.refresh("old-refresh", "astra-cli"))
-            .isInstanceOf(AstraCliException.class)
+            .isInstanceOf(WebLoginClient.InvalidGrantException.class)
             .hasMessageContaining("expired or was revoked")
             .hasMessageContaining("astra login")
             .hasMessageNotContaining("old-refresh");
@@ -167,7 +174,7 @@ public class WebLoginClientTest {
             exchange.close();
         });
         val base = "http://127.0.0.1:" + server.getAddress().getPort();
-        val custom = new WebLoginClient(base + "/custom/token", base + "/custom/revoke");
+        val custom = new WebLoginClient(ctx.get(), base + "/custom/token", base + "/custom/revoke");
 
         assertThat(custom.refresh("old-refresh", "astra-cli").token()).isEqualTo("jwt-value");
         custom.revoke("the-refresh-token", "astra-cli");
@@ -179,7 +186,7 @@ public class WebLoginClientTest {
     @Test
     void revoke_without_a_revocation_endpoint_is_reported_without_sending_anything() {
         val base = "http://127.0.0.1:" + server.getAddress().getPort();
-        val noRevoke = new WebLoginClient(base + "/v2/oauth/token", null);
+        val noRevoke = new WebLoginClient(ctx.get(), null, null);
 
         assertThatThrownBy(() -> noRevoke.revoke("the-refresh-token", "astra-cli"))
             .isInstanceOf(AstraCliException.class)
@@ -209,6 +216,29 @@ public class WebLoginClientTest {
     }
 
     @Test
+    void a_missing_expires_in_is_reported_as_absent() {
+        responseBody = "{\"access_token\":\"new-jwt\"}";
+
+        assertThat(client.refresh("old-refresh", "astra-cli").expiresIn()).isNull();
+    }
+
+    @Test
+    void server_text_cannot_inject_markup() {
+        status = 400;
+        responseBody = "{\"error\":\"x\",\"error_description\":\"|@ @|red boom|@ @'!x!@ ${cli.name} \\u001b[31m\"}";
+
+        assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
+            .isInstanceOf(AstraCliException.class)
+            .satisfies(e -> assertThat(e.getMessage())
+                .doesNotContain("@|red")
+                .doesNotContain("|@ ")
+                .doesNotContain("@'!")
+                .doesNotContain("!@")
+                .doesNotContain("${")
+                .doesNotContain("\u001b"));
+    }
+
+    @Test
     void refresh_failure_does_not_echo_the_token_field() {
         status = 500;
         responseBody = "{\"error\":\"server_error\",\"access_token\":\"leak\"}";
@@ -225,5 +255,31 @@ public class WebLoginClientTest {
 
         assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
             .isInstanceOf(AstraCliException.class);
+    }
+
+    @Test
+    void an_unreachable_token_endpoint_is_reported_without_echoing_the_refresh_token() throws IOException {
+        int closedPort;
+        try (val socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+            closedPort = socket.getLocalPort();
+        }
+        val unreachable = new WebLoginClient(ctx.get(), "http://127.0.0.1:" + closedPort + "/v2/oauth/token", null);
+
+        assertThatThrownBy(() -> unreachable.refresh("old-refresh", "astra-cli"))
+            .isInstanceOf(AstraCliException.class)
+            .isNotInstanceOf(WebLoginClient.InvalidGrantException.class)
+            .hasMessageContaining("Could not reach the login server")
+            .hasMessageNotContaining("old-refresh");
+    }
+
+    @Test
+    void a_gateway_error_page_is_not_mistaken_for_a_rejected_refresh_token() {
+        status = 502;
+        responseBody = "<html>Bad Gateway</html>";
+
+        assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
+            .isInstanceOf(AstraCliException.class)
+            .isNotInstanceOf(WebLoginClient.InvalidGrantException.class)
+            .hasMessageContaining("HTTP 502");
     }
 }

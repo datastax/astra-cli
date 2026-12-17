@@ -147,7 +147,7 @@ public class AuthSwitchCmdTest {
 
         assertThat(result).isEqualTo(new AuthSwitchOperation.Switched(STAGING, true));
         assertThat(login.requests).containsExactly(new LoginRequest(
-            Optional.of("http://localhost:1/v1/login"), Optional.of(STAGING), true, Optional.empty(), Optional.of(db)
+            Optional.of("http://localhost:1/v1/login"), Optional.of(STAGING), true, Optional.empty(), Optional.of(db), Optional.empty()
         ));
         assertThat(tokenOf(STAGING)).isEqualTo(NEW_JWT);
         assertThat(tokenOf(DEFAULT)).isEqualTo(NEW_JWT);

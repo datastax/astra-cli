@@ -8,6 +8,7 @@ import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginRequest;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
 import com.dtsx.astra.cli.utils.JwtUtils;
+import com.dtsx.astra.cli.utils.ShellUtils;
 import lombok.val;
 
 import java.time.Instant;
@@ -45,7 +46,7 @@ public class AuthSwitchOperation implements Operation<AuthSwitchOperation.Switch
     private final Function<LoginRequest, LoginResult> login;
 
     public AuthSwitchOperation(CliContext ctx, SwitchRequest request) {
-        this(ctx, request, loginRequest -> new LoginOperation(ctx, loginRequest).execute());
+        this(ctx, request, loginRequest -> new LoginOperation(ctx, loginRequest, ShellUtils::openURL).execute());
     }
 
     public AuthSwitchOperation(CliContext ctx, SwitchRequest request, Function<LoginRequest, LoginResult> login) {

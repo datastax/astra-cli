@@ -1,5 +1,11 @@
 package com.dtsx.astra.cli.utils;
 
+import com.dtsx.astra.cli.core.CliContext;
+import com.dtsx.astra.cli.core.exceptions.AstraCliException;
+import com.fasterxml.jackson.databind.JsonNode;
+import lombok.val;
+import org.jetbrains.annotations.Nullable;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -11,39 +17,38 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import static com.dtsx.astra.cli.core.output.ExitCode.IO_ISSUE;
-import com.fasterxml.jackson.databind.JsonNode;
-
-import lombok.extern.slf4j.Slf4j;
-import lombok.val;
-import org.jetbrains.annotations.Nullable;
 
 /**
  * Talks to the token and revocation endpoints of the authorization server, so renewal and logout share one place
  * that sends the form requests and turns OAuth errors into messages the user can act on.
  * The endpoint URLs come from the server metadata saved with the profile; nothing is hardcoded.
  */
-@Slf4j
 public class WebLoginClient {
 
-    /** Substring present in the exception message when the server returns {@code invalid_grant}, used by the refresher to detect permanent failures. */
-    public static final String INVALID_GRANT_MARKER = "expired or was revoked";
+    /** The server answered {@code invalid_grant}: the refresh token is expired or revoked, and retrying cannot help. */
+    public static class InvalidGrantException extends AstraCliException {
+        public InvalidGrantException(String message) {
+            super(IO_ISSUE, message);
+        }
+    }
 
-    /** Result of a refresh. {@code refreshToken} is null if the server sent none. */
-    public record AccessToken(String token, long expiresIn, String refreshToken) {
+    /** Result of a refresh. {@code expiresIn} is null when the server sent none, and {@code refreshToken} is null if it sent none. */
+    public record AccessToken(String token, @Nullable Long expiresIn, @Nullable String refreshToken) {
         @Override
         public String toString() {
             return "AccessToken[expiresIn=" + expiresIn + "]"; // never print the tokens
         }
     }
 
-    private final String tokenUrl;
+    private final CliContext ctx;
+    private final @Nullable String tokenUrl;
     private final @Nullable String revokeUrl;
     private final HttpClient client;
 
-    /** Both URLs come from the authorization server's metadata. {@code revokeUrl} is null when it does not advertise a revocation endpoint. */
-    public WebLoginClient(String tokenUrl, @Nullable String revokeUrl) {
+    /** Both URLs come from the authorization server's metadata. Each is null when it was not recorded or advertised. */
+    public WebLoginClient(CliContext ctx, @Nullable String tokenUrl, @Nullable String revokeUrl) {
+        this.ctx = ctx;
         this.tokenUrl = tokenUrl;
         this.revokeUrl = revokeUrl;
         this.client = HttpClient.newBuilder()
@@ -56,10 +61,15 @@ public class WebLoginClient {
      * Renews a login: trades a refresh token for a new access token. The refresh token may be rotated, so callers must save
      * {@link AccessToken#refreshToken()} when it is not null.
      *
-     * @throws AstraCliException with {@link #INVALID_GRANT_MARKER} in the message when the login expired or was revoked
+     * @throws InvalidGrantException when the login expired or was revoked
+     * @throws AstraCliException on any other failure
      */
     public AccessToken refresh(String refreshToken, String clientId) {
-        return toAccessToken(postForm(Map.of(
+        if (tokenUrl == null) {
+            throw fail("No token endpoint is stored for this login.");
+        }
+
+        return toAccessToken(postForm(tokenUrl, Map.of(
             "grant_type", "refresh_token",
             "refresh_token", refreshToken,
             "client_id", clientId
@@ -71,7 +81,9 @@ public class WebLoginClient {
         if (token == null) {
             throw fail("The server did not return an access token.");
         }
-        return new AccessToken(token, json.path("expires_in").asLong(0), text(json, "refresh_token"));
+
+        val expiresIn = json.path("expires_in");
+        return new AccessToken(token, expiresIn.isNumber() && expiresIn.asLong() > 0 ? expiresIn.asLong() : null, text(json, "refresh_token"));
     }
 
     /**
@@ -91,26 +103,29 @@ public class WebLoginClient {
         }
     }
 
-    private JsonNode postForm(Map<String, String> form) {
-        val response = send(tokenUrl, form);
+    private JsonNode postForm(String url, Map<String, String> form) {
+        val response = send(url, form);
 
         JsonNode json;
         try {
             json = JsonUtils.readTree(response.body());
         } catch (Exception e) {
-            log.debug("WebLoginClient: failed to parse response body (HTTP {})", response.statusCode());
+            ctx.log().debug("WebLoginClient: failed to parse response body (HTTP ", String.valueOf(response.statusCode()), ")");
             throw fail("The login server returned an unreadable response (HTTP " + response.statusCode() + ").");
         }
 
         if (response.statusCode() != 200) {
             val error = text(json, "error");
             val description = text(json, "error_description");
-            log.debug("WebLoginClient: token request failed — error={} description={}", error, description);
-            throw fail(oauthErrorMessage(error, description));
+            ctx.log().debug("WebLoginClient: token request failed, error=", plain(String.valueOf(error)), " description=", plain(String.valueOf(description)));
+
+            val message = oauthErrorMessage(error, description);
+            throw "invalid_grant".equals(error) ? new InvalidGrantException(markup(message)) : fail(message);
         }
         return json;
     }
 
+    /** The server's {@code error} and {@code error_description} are untrusted text, so they are made safe for markup here. */
     static String oauthErrorMessage(String error, String description) {
         if (error == null) {
             return "Login failed.";
@@ -120,9 +135,20 @@ public class WebLoginClient {
             case "invalid_client" -> "Login failed: the client is not recognized or the redirect address is not allowed.";
             case "invalid_scope"  -> "Login failed: the requested scope is not allowed.";
             case "invalid_target" -> "Login failed: the requested resource is not allowed.";
-            default               -> "Login failed: " + error + ".";
+            default               -> "Login failed: " + plain(error) + ".";
         };
-        return (description != null) ? base + " (" + description + ")" : base;
+        return (description != null) ? base + " (" + plain(description) + ")" : base;
+    }
+
+    /**
+     * Makes text from the server inert in markup: control characters (such as ESC) become spaces, and every {@code @} is wrapped in
+     * zero-width spaces so no {@code @|}, {@code |@}, {@code @'!} or {@code !@} sequence survives.
+     */
+    private static String plain(String serverText) {
+        return serverText
+            .replaceAll("\\p{Cntrl}", " ")
+            .replace("$", "$\u200B")
+            .replace("@", "\u200B@\u200B");
     }
 
     private HttpResponse<String> send(String url, Map<String, String> form) {
@@ -130,7 +156,7 @@ public class WebLoginClient {
             .map(e -> URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8) + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
             .collect(Collectors.joining("&"));
 
-        log.debug("WebLoginClient: POST {} grant_type={}", url, form.getOrDefault("grant_type", "n/a"));
+        ctx.log().debug("WebLoginClient: POST ", url);
 
         val request = HttpRequest.newBuilder()
             .uri(URI.create(url))
@@ -147,11 +173,11 @@ public class WebLoginClient {
             Thread.currentThread().interrupt();
             throw fail("The login was interrupted.");
         } catch (IOException e) {
-            log.debug("WebLoginClient: network error reaching {}: {}", url, e.getMessage());
+            ctx.log().debug("WebLoginClient: network error reaching ", url, ": ", e.getMessage());
             throw fail("Could not reach the login server.");
         }
 
-        log.debug("WebLoginClient: response HTTP {}", response.statusCode());
+        ctx.log().debug("WebLoginClient: response HTTP ", String.valueOf(response.statusCode()));
         return response;
     }
 
@@ -160,7 +186,11 @@ public class WebLoginClient {
         return (value.isTextual() && !value.asText().isBlank()) ? value.asText() : null;
     }
 
+    private static String markup(String message) {
+        return "@|bold,red Error: " + message + "|@";
+    }
+
     private static AstraCliException fail(String message) {
-        return new AstraCliException(IO_ISSUE, "@|bold,red Error: " + message + "|@");
+        return new AstraCliException(IO_ISSUE, markup(message));
     }
 }

@@ -8,13 +8,14 @@ import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.help.Example;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.core.output.formats.OutputAll;
+import com.dtsx.astra.cli.core.properties.CliProperties.ConstEnvVars;
 import com.dtsx.astra.cli.operations.LogoutOperation;
 import com.dtsx.astra.cli.operations.LogoutOperation.*;
 import com.dtsx.astra.cli.operations.Operation;
 import com.dtsx.astra.cli.utils.WebLoginClient;
 import lombok.val;
 import picocli.CommandLine.Command;
-import picocli.CommandLine.Parameters;
+import picocli.CommandLine.Option;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,7 +25,7 @@ import java.util.stream.Collectors;
 
 import static com.dtsx.astra.cli.core.config.WebLoginRefresher.CLIENT_ID;
 import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
-import static com.dtsx.astra.cli.core.output.ExitCode.PROFILE_NOT_FOUND;
+import static com.dtsx.astra.cli.core.output.ExitCode.PARSE_ISSUE;
 import static com.dtsx.astra.cli.utils.CollectionUtils.sequencedMapOf;
 
 @Command(
@@ -32,7 +33,7 @@ import static com.dtsx.astra.cli.utils.CollectionUtils.sequencedMapOf;
     description = {
         "Log out of an Astra session and revoke credentials",
         "",
-        "The login is revoked on the server (which also expires the linked AstraCS token), and the profile is removed from your configuration file."
+        "The login is revoked on the server (per the session-service source, this also expires the linked AstraCS token), and the profile is removed from your configuration file."
     }
 )
 @Example(
@@ -41,12 +42,12 @@ import static com.dtsx.astra.cli.utils.CollectionUtils.sequencedMapOf;
 )
 @Example(
     comment = "Log out of a specific profile",
-    command = "${cli.name} logout my_profile"
+    command = "${cli.name} logout -p my_profile"
 )
 public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
-    @Parameters(
-        arity = "0..1",
-        description = "Profile to log out of (default: the default profile)",
+    @Option(
+        names = { $Profile.LONG, $Profile.SHORT },
+        description = "The @|code .astrarc|@ profile to log out of. Can be set via @|code " + ConstEnvVars.PROFILE + "|@.",
         completionCandidates = AvailableProfilesCompletion.class,
         paramLabel = $Profile.LABEL
     )
@@ -56,7 +57,7 @@ public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
     public final OutputAll execute(Supplier<LogoutResult> result) {
         return switch (result.get()) {
             case LoggedOut r -> handleLoggedOut(r);
-            case ProfileNotFound(var name) -> throwProfileNotFound(name);
+            case ProfileNotFound(var name) -> throw profileNotFound(name);
             case NotABrowserLogin(var name) -> throwNotABrowserLogin(name);
         };
     }
@@ -70,7 +71,7 @@ public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
         lines.add("");
 
         lines.add(switch (r.revocation()) {
-            case REVOKED -> "Refresh token revoked at the login server. The server also expires the linked AstraCS token.";
+            case REVOKED -> "Refresh token revoked at the login server. Per the session-service source, the linked AstraCS token expires too.";
             case FAILED -> "Refresh token: could not be revoked at the login server. The local login was removed, but the grant may still be active on the server.";
             case NOT_ATTEMPTED -> "Refresh token: not revoked at the login server, no revocation endpoint is stored. The local login was removed, but the grant may still be active on the server.";
         });
@@ -84,14 +85,6 @@ public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
             "removedProfiles", r.removedProfiles().stream().map(ProfileName::unwrap).toList(),
             "revokedOnServer", r.revokedOnServer(),
             "refreshTokenRevocation", r.revocation().name()
-        ));
-    }
-
-    private <T> T throwProfileNotFound(ProfileName name) {
-        throw new AstraCliException(PROFILE_NOT_FOUND, """
-          @|bold,red Error: A profile with the name '%s' could not be found.|@
-        """.formatted(name), List.of(
-            new Hint("See your existing profiles", "${cli.name} config list")
         ));
     }
 
@@ -109,16 +102,24 @@ public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
     protected Operation<LogoutResult> mkOperation() {
         return new LogoutOperation(
             config(false),
-            $profileName.orElse(ProfileName.DEFAULT),
+            resolveProfileName(),
             (grant, token) -> {
                 try {
-                    new WebLoginClient(grant.tokenEndpoint(), grant.revokeEndpoint().orElse(null)).revoke(token, CLIENT_ID);
+                    new WebLoginClient(ctx, grant.tokenEndpoint(), grant.revokeEndpoint().orElse(null)).revoke(token, CLIENT_ID);
                     ctx.log().debug("Logout: the server revoked the login");
-                } catch (AstraCliException e) {
-                    ctx.log().debug("Logout: the server could not revoke the login: ", e.getMessage());
+                } catch (RuntimeException e) {
+                    ctx.log().warn("Could not revoke the login at the server: ", (e instanceof AstraCliException) ? e.getMessage() : e.getClass().getSimpleName());
                     throw e;
                 }
             }
         );
+    }
+
+    /** Same order as the other profile commands: {@code --profile}, then {@code ASTRA_PROFILE}, then {@code default}. */
+    private ProfileName resolveProfileName() {
+        return $profileName.orElseGet(() -> Optional.ofNullable(ctx.properties().useProfile())
+            .map(ProfileName::parse)
+            .map((p) -> p.getRight((e) -> new AstraCliException(PARSE_ISSUE, "Invalid profile name in " + ConstEnvVars.PROFILE + ": '" + e + "'")))
+            .orElse(ProfileName.DEFAULT));
     }
 }

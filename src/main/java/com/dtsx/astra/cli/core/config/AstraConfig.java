@@ -1,47 +1,46 @@
 package com.dtsx.astra.cli.core.config;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.time.DateTimeException;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
-import java.util.TreeMap;
-import java.util.function.Consumer;
-
-import org.apache.commons.io.file.PathUtils;
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
-
 import com.dtsx.astra.cli.commands.AbstractConnectedCmd.ProfileSource;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.completions.ProfileLinkedCompletionsCache;
-import static com.dtsx.astra.cli.core.config.ProfileName.DEFAULT;
 import com.dtsx.astra.cli.core.datatypes.Either;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
 import com.dtsx.astra.cli.core.models.AstraToken;
-import static com.dtsx.astra.cli.core.output.ExitCode.FILE_ISSUE;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.core.parsers.ini.IniFile;
 import com.dtsx.astra.cli.core.parsers.ini.IniParseException;
 import com.dtsx.astra.cli.core.parsers.ini.ast.IniKVPair;
 import com.dtsx.astra.cli.core.parsers.ini.ast.IniSection;
 import com.dtsx.astra.cli.utils.FileUtils;
-import static com.dtsx.astra.cli.utils.StringUtils.trimIndent;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
+import lombok.*;
+import org.apache.commons.io.file.PathUtils;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.Consumer;
+
+import static com.dtsx.astra.cli.core.config.ProfileName.DEFAULT;
+import static com.dtsx.astra.cli.core.output.ExitCode.FILE_ISSUE;
+import static com.dtsx.astra.cli.utils.StringUtils.trimIndent;
 import static com.dtsx.astra.sdk.utils.AstraEnvironment.LOCAL_NAME;
 import static com.dtsx.astra.sdk.utils.AstraEnvironment.PROD;
-
-import lombok.AccessLevel;
-import lombok.Getter;
-import lombok.NonNull;
-import lombok.RequiredArgsConstructor;
-import lombok.val;
 
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 public class AstraConfig {
@@ -134,42 +133,32 @@ public class AstraConfig {
         return path;
     }
 
-    private Profile mkProfileFromSection(IniSection section) {
+    private static Profile mkProfileFromSection(IniSection section, Path configFile) {
         val profileName = ProfileName.parse(section.name())
             .getRight(msg ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing profile name: " + msg), backingFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing profile name: " + msg), configFile)
             );
 
-        val appToken = section.lookupKey(TOKEN_KEY);
-        val hasSessionToken = section.lookupKey(SESSION_TOKEN_KEY).isPresent();
+        val useAppToken = section.lookupKey(TOKEN_KEY).isPresent();
 
-        if (appToken.isEmpty() && !hasSessionToken) {
-            throw new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@ or @'!" + SESSION_TOKEN_KEY + "!@"), backingFile);
-        }
-
-        val useAppToken = appToken.isPresent();
-        val keyName = useAppToken ? TOKEN_KEY : SESSION_TOKEN_KEY;
-        val tokenStr = useAppToken ? appToken.get() : resolveSessionToken(section);
-
-        val token = AstraToken.parse(tokenStr)
-            .getRight(msg ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing @'!" + keyName + "!@: " + msg), backingFile)
+        val tokenStr = section.lookupKey(useAppToken ? TOKEN_KEY : SESSION_TOKEN_KEY)
+            .orElseThrow(() ->
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@ or @'!" + SESSION_TOKEN_KEY + "!@"), configFile)
             );
+
+        // a session token is a JWT, which AstraToken.parse rejects (it only accepts AstraCS: tokens)
+        val token = (useAppToken)
+            ? AstraToken.parse(tokenStr).getRight(msg ->
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing @'!" + TOKEN_KEY + "!@: " + msg), configFile)
+            )
+            : AstraToken.mkUnsafe(tokenStr);
 
         val env = lookupEnvironment(section)
             .getRight(msg ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), msg), backingFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), msg), configFile)
             );
 
         return new Profile(Optional.of(profileName), token, env, useAppToken ? Profile.TokenKind.ASTRA_CS : Profile.TokenKind.SESSION);
-    }
-
-    /** The session token stored inline in the profile section. */
-    private String resolveSessionToken(IniSection section) {
-        return section.lookupKey(SESSION_TOKEN_KEY)
-            .orElseThrow(() ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + SESSION_TOKEN_KEY + "!@"), backingFile)
-            );
     }
 
     private static String invalidProfileMsg(String profileName, String issue) {
@@ -209,7 +198,7 @@ public class AstraConfig {
     public List<Profile> profiles() {
         if (cachedProfiles == null) {
             cachedProfiles = backingIniFile.getSections().stream()
-                .map(this::mkProfileFromSection)
+                .map(section -> mkProfileFromSection(section, backingFile))
                 .toList();
         }
         return cachedProfiles;
@@ -361,7 +350,39 @@ public class AstraConfig {
         }
     }
 
+    private static final ThreadLocal<Set<Path>> HELD_LOCKS = ThreadLocal.withInitial(HashSet::new);
+
+    /**
+     * Runs {@code action} holding an exclusive lock on a {@code .lock} file next to the config file, so concurrent CLI processes
+     * take turns. The lock is a file of its own because {@link #modify} replaces the config file, which would orphan a lock on it.
+     * Re-entrant within a thread, so an action may call {@link #modify}. Plain reads do not take the lock.
+     */
+    public void withLock(Runnable action) {
+        val lockFile = backingFile.resolveSibling(backingFile.getFileName() + ".lock");
+
+        if (!HELD_LOCKS.get().add(lockFile)) {
+            action.run();
+            return;
+        }
+
+        try (val channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE); val ignored = channel.lock()) {
+            action.run();
+        } catch (IOException e) {
+            throw new AstraConfigFileException("Error locking config file: " + e.getMessage(), backingFile);
+        } finally {
+            HELD_LOCKS.get().remove(lockFile);
+        }
+    }
+
+    /** Applies the changes under {@link #withLock}, on top of whatever is on disk now rather than what this instance read earlier. */
     public void modify(Consumer<ProfileModificationCtx> consumer) {
+        withLock(() -> {
+            reload();
+            doModify(consumer);
+        });
+    }
+
+    private void doModify(Consumer<ProfileModificationCtx> consumer) {
         val modCtx = new ProfileModificationCtx();
         consumer.accept(modCtx);
 
@@ -376,7 +397,6 @@ public class AstraConfig {
             tempFile = Files.createTempFile(".astrarc_tmp", null);
             newIni.writeToFile(tempFile);
             FileUtils.atomicMove(tempFile, backingFile);
-            FileUtils.setOwnerReadWrite(backingFile);
             tempFile = null;
         } catch (IOException e) {
             throw new AstraConfigFileException("Error writing config file: " + e.getMessage(), backingFile);
@@ -422,6 +442,22 @@ public class AstraConfig {
             });
         }
 
+        public void createProfile(ProfileName name, AstraToken token, AstraEnvironment env, Optional<String> localEndpoint) {
+            if (env.name().equalsIgnoreCase(LOCAL_NAME) && localEndpoint.isEmpty()) {
+                throw new AstraCliException(FILE_ISSUE, "LOCAL environment requires @'!" + LOCAL_ENDPOINT_KEY + "!@ to be set");
+            }
+
+            iniTransforms.add(ini -> ini.addSection(name.unwrap(), new TreeMap<>() {{
+                put(TOKEN_KEY, token.unsafeUnwrap());
+                if (env != PROD) {
+                    put(ENV_KEY, env.name());
+                }
+                if (env.name().equalsIgnoreCase(LOCAL_NAME) && localEndpoint.isPresent()) {
+                    put(LOCAL_ENDPOINT_KEY, localEndpoint.get());
+                }
+            }}));
+        }
+
         /**
          * Updates the access token, refresh token, and expiry for all profiles sharing {@code oldRefreshToken}.
          */
@@ -449,22 +485,6 @@ public class AstraConfig {
                     nodes.set(i, new IniSection(section.name(), pairs));
                 }
             });
-        }
-
-        public void createProfile(ProfileName name, AstraToken token, AstraEnvironment env, Optional<String> localEndpoint) {
-            if (env.name().equalsIgnoreCase(LOCAL_NAME) && localEndpoint.isEmpty()) {
-                throw new AstraCliException(FILE_ISSUE, "LOCAL environment requires @'!" + LOCAL_ENDPOINT_KEY + "!@ to be set");
-            }
-
-            iniTransforms.add(ini -> ini.addSection(name.unwrap(), new TreeMap<>() {{
-                put(TOKEN_KEY, token.unsafeUnwrap());
-                if (env != PROD) {
-                    put(ENV_KEY, env.name());
-                }
-                if (env.name().equalsIgnoreCase(LOCAL_NAME) && localEndpoint.isPresent()) {
-                    put(LOCAL_ENDPOINT_KEY, localEndpoint.get());
-                }
-            }}));
         }
 
         /** Sets (or replaces) a single key in an existing profile's section, leaving its other keys alone. */
@@ -522,9 +542,7 @@ public class AstraConfig {
         }
 
         public void deleteProfile(ProfileName profileName) {
-            iniTransforms.add(ini -> {
-                ini.deleteSection(profileName.unwrap());
-            });
+            iniTransforms.add(ini -> ini.deleteSection(profileName.unwrap()));
 
             cacheOps.add(() ->
                 ProfileLinkedCompletionsCache.pathForProfile(ctx, mkSource(profileName)).ifPresent(path -> {

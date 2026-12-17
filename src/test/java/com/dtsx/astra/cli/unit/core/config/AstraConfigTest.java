@@ -162,6 +162,64 @@ public class AstraConfigTest {
     }
 
     @Nested
+    public class web_login_profile {
+        private static final String JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig";
+        private static final Instant EXPIRES_AT = Instant.ofEpochSecond(2_000_000_000L);
+
+        @Test
+        public void stores_the_session_token_with_its_refresh_token_and_expiry() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), "refresh-a", EXPIRES_AT, AstraEnvironment.PROD));
+
+            val section = config.lookupSection("work").orElseThrow();
+            assertThat(section.lookupKey(AstraConfig.SESSION_TOKEN_KEY)).hasValue(JWT);
+            assertThat(section.lookupKey(AstraConfig.REFRESH_TOKEN_KEY)).hasValue("refresh-a");
+            assertThat(section.lookupKey(AstraConfig.TOKEN_EXPIRES_AT_KEY)).hasValue("2000000000");
+            assertThat(section.lookupKey(AstraConfig.TOKEN_KEY)).isEmpty();
+        }
+    }
+
+    @Nested
+    public class locking {
+        private static final ProfileName FIRST = ProfileName.mkUnsafe("first");
+        private static final ProfileName SECOND = ProfileName.mkUnsafe("second");
+        private static final ProfileName THIRD = ProfileName.mkUnsafe("third");
+
+        private List<String> profileNamesOnDisk() {
+            return AstraConfig.readAstraConfigFile(ctx.get(), null, false).profiles().stream()
+                .map(p -> p.nameOrDefault().unwrap())
+                .toList();
+        }
+
+        @Test
+        public void a_stale_instance_keeps_changes_written_by_another_instance_since_it_was_read() {
+            val stale = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            stale.modify((c) -> c.createProfile(FIRST, Fixtures.Token, AstraEnvironment.PROD));
+
+            val other = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+            other.modify((c) -> c.createProfile(SECOND, Fixtures.Token, AstraEnvironment.PROD));
+
+            stale.modify((c) -> c.createProfile(THIRD, Fixtures.Token, AstraEnvironment.PROD));
+
+            assertThat(profileNamesOnDisk()).containsExactlyInAnyOrder("first", "second", "third");
+            assertThat(stale.profiles()).hasSize(3);
+        }
+
+        @Test
+        public void modify_inside_withLock_does_not_wait_for_the_lock_it_already_holds() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            val other = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+
+            config.withLock(() -> {
+                config.modify((c) -> c.createProfile(FIRST, Fixtures.Token, AstraEnvironment.PROD));
+                other.modify((c) -> c.createProfile(SECOND, Fixtures.Token, AstraEnvironment.PROD));
+            });
+
+            assertThat(profileNamesOnDisk()).containsExactlyInAnyOrder("first", "second");
+        }
+    }
+
+    @Nested
     public class errors {
         @Test
         public void default_file_not_found() {
