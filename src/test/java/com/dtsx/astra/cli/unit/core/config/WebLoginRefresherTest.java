@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.function.Function;
 
 import static com.dtsx.astra.cli.core.output.ExitCode.INVALID_TOKEN;
+import static com.dtsx.astra.cli.core.output.ExitCode.IO_ISSUE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -202,6 +203,18 @@ public class WebLoginRefresherTest {
     }
 
     @Test
+    void a_network_failure_with_an_expired_token_says_why_the_login_could_not_be_renewed() {
+        server = (_) -> { throw new AstraCliException(IO_ISSUE, "@|bold,red Error: Could not reach the login server.|@"); };
+        val config = configWithLoginExpiringAt(NOW.minusSeconds(5));
+
+        assertThatThrownBy(() -> refresher().refreshIfNeeded(config, WEB))
+            .isInstanceOf(AstraCliException.class)
+            .hasMessageContaining("could not be renewed")
+            .hasMessageContaining("Could not reach the login server.")
+            .satisfies(e -> assertThat(e.getMessage()).doesNotContain("Error: Could not reach")); // the cause is quoted without its own markup
+    }
+
+    @Test
     void invalid_grant_while_token_is_still_valid_tells_the_user_to_log_in_again() {
         server = (_) -> { throw new InvalidGrantException("Your login has expired or was revoked. Run 'astra login' to log in again."); };
         val config = configWithLoginExpiringAt(NOW.plusSeconds(30)); // about to expire (within margin), but still valid
@@ -213,7 +226,7 @@ public class WebLoginRefresherTest {
     }
 
     @Test
-    void two_processes_refreshing_at_once_leave_exactly_one_valid_token_pair() {
+    void a_second_refresher_with_a_stale_config_skips_after_reloading() {
         // Both refreshers see an expired token; one acquires the lock first and refreshes.
         // The second one, still holding a stale config view, re-reads the file after the lock
         // and finds the token no longer due, so it skips and uses the already-refreshed token.

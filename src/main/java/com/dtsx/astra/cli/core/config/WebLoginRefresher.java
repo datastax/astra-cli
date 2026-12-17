@@ -103,7 +103,7 @@ public class WebLoginRefresher {
             if (stillValid) {
                 return; // the current token still works; try again on the next command
             }
-            throw loginExpired(profileName);
+            throw loginExpired(profileName, e.getMessage());
         }
 
         val newAccessToken = AstraToken.mkUnsafe(renewed.token()); // a session token is a JWT, which AstraToken.parse rejects
@@ -117,9 +117,16 @@ public class WebLoginRefresher {
     }
 
     private static AstraCliException loginExpired(ProfileName profileName) {
+        return loginExpired(profileName, null);
+    }
+
+    /** {@code cause} is the message of the failed renewal when it was not a rejected refresh token, such as a network error. */
+    private static AstraCliException loginExpired(ProfileName profileName, String cause) {
+        val reason = (cause == null) ? "" : "\n\n> " + cause.replaceFirst("^@\\|bold,red Error: ", "").replaceFirst("\\|@$", "");
+
         return new AstraCliException(INVALID_TOKEN, """
-          @|bold,red Error: Your login for profile '%s' has expired and could not be renewed.|@
-        """.formatted(profileName.unwrap()), List.of(
+          @|bold,red Error: Your login for profile '%s' has expired and could not be renewed.|@%s
+        """.formatted(profileName.unwrap(), reason), List.of(
             new Hint("Log in again:", "${cli.name} login" + (profileName.isDefault() ? "" : " --name " + profileName.unwrap() + " --no-default"))
         ));
     }
