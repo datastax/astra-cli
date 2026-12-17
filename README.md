@@ -116,7 +116,7 @@ The `astra config` subcommands can be further used to manage your configuration 
 
 Each profile holds one kind of credential:
 
-- a browser-login session token (`ASTRA_SESSION_TOKEN`), a short-lived JWT written by `astra login`;
+- a browser-login session token (`ASTRA_SESSION_TOKEN`), a short-lived JWT written by `astra config login`;
 - an AstraCS token (`ASTRA_DB_APPLICATION_TOKEN`), written by `astra setup` or `astra config create --token`. AstraCS tokens are still supported and behave as before, and the CLI does not check them for login expiry.
 
 ### Commands that need an AstraCS token
