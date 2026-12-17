@@ -4,6 +4,7 @@ import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.config.WebLoginRefresher;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
+import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
@@ -11,9 +12,11 @@ import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.cli.utils.WebLoginClient.AccessToken;
 import com.dtsx.astra.cli.utils.WebLoginClient.InvalidGrantException;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
+import lombok.SneakyThrows;
 import lombok.val;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Files;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -239,5 +242,35 @@ public class WebLoginRefresherTest {
         assertThat(refreshCalls).hasSize(1); // only one actual refresh call
         assertThat(configB.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(NEW_JWT);
         assertThat(configB.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))).hasValue("new-refresh");
+    }
+
+    @Test
+    void a_profile_deleted_by_another_process_is_not_refreshed_and_does_not_fail() {
+        val stale = configWithLoginExpiringAt(NOW.plusSeconds(30));
+        val other = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+        other.modify((c) -> c.deleteProfile(WEB));
+
+        refresher().refreshIfNeeded(stale, WEB);
+
+        assertThat(refreshCalls).isEmpty();
+        assertThat(stale.lookupProfile(WEB)).isEmpty();
+    }
+
+    @Test
+    void a_failure_to_save_the_renewed_tokens_is_reported_even_while_the_old_token_is_valid() {
+        val config = configWithLoginExpiringAt(NOW.plusSeconds(30));
+        server = (_) -> {
+            deleteConfigFile(config);
+            return new AccessToken(NEW_JWT, 900L, "new-refresh");
+        };
+
+        assertThatThrownBy(() -> refresher().refreshIfNeeded(config, WEB))
+            .isInstanceOf(AstraConfigFileException.class);
+        assertThat(refreshCalls).hasSize(1);
+    }
+
+    @SneakyThrows
+    private static void deleteConfigFile(AstraConfig config) {
+        Files.delete(config.backingFile());
     }
 }

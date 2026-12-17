@@ -11,7 +11,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -253,5 +255,31 @@ public class WebLoginClientTest {
 
         assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
             .isInstanceOf(AstraCliException.class);
+    }
+
+    @Test
+    void an_unreachable_token_endpoint_is_reported_without_echoing_the_refresh_token() throws IOException {
+        int closedPort;
+        try (val socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+            closedPort = socket.getLocalPort();
+        }
+        val unreachable = new WebLoginClient(ctx.get(), "http://127.0.0.1:" + closedPort + "/v2/oauth/token", null);
+
+        assertThatThrownBy(() -> unreachable.refresh("old-refresh", "astra-cli"))
+            .isInstanceOf(AstraCliException.class)
+            .isNotInstanceOf(WebLoginClient.InvalidGrantException.class)
+            .hasMessageContaining("Could not reach the login server")
+            .hasMessageNotContaining("old-refresh");
+    }
+
+    @Test
+    void a_gateway_error_page_is_not_mistaken_for_a_rejected_refresh_token() {
+        status = 502;
+        responseBody = "<html>Bad Gateway</html>";
+
+        assertThatThrownBy(() -> client.refresh("r", "astra-cli"))
+            .isInstanceOf(AstraCliException.class)
+            .isNotInstanceOf(WebLoginClient.InvalidGrantException.class)
+            .hasMessageContaining("HTTP 502");
     }
 }
