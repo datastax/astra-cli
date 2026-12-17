@@ -114,6 +114,15 @@ astra setup
 
 The `astra config` subcommands can be further used to manage your configuration profiles.
 
+Each profile holds one kind of credential:
+
+- a browser-login session token (`ASTRA_SESSION_TOKEN`), a short-lived JWT written by `astra login`;
+- an AstraCS token (`ASTRA_DB_APPLICATION_TOKEN`), written by `astra setup` or `astra config create --token`. AstraCS tokens are still supported and behave as before, and the CLI does not check them for login expiry.
+
+### Commands that need an AstraCS token
+
+`astra db cqlsh`, `astra db dsbulk`, `astra dotenv` and `astra db create-dotenv` need an AstraCS token. With a login profile they stop and list the profiles that hold one. `astra token get` still works with a login profile and notes that the token is a short-lived JWT.
+
 ### Using the CLI without a credentials file
 
 If you do not want to use a central credentials file, you can pass the `--token` (and optionally `--env`) flags to any command that requires authentication.
