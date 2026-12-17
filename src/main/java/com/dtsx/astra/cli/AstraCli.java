@@ -71,6 +71,7 @@ import static com.dtsx.astra.cli.utils.StringUtils.NL;
         HelpCommand.class,
         SetupCmd.class,
         LoginCmd.class,
+        LogoutCmd.class,
         ConfigCmd.class,
         DbCmd.class,
         DotEnvCmd.class,
