@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Reads claims of a JWT without verifying the token. This is only used to tell the user their login has run out;
@@ -42,20 +43,25 @@ public class JwtUtils {
 
     /** True only when {@code token} is a JWT whose numeric {@code exp} claim is at or before {@code now}. */
     public static boolean isExpired(String token, Instant now) {
+        return expiresAt(token).filter(exp -> !exp.isAfter(now)).isPresent();
+    }
+
+    /** The numeric {@code exp} claim of {@code token}. Empty when {@code token} is not a readable JWT or has no such claim. */
+    public static Optional<Instant> expiresAt(String token) {
         val parts = token.split("\\.");
 
         if (parts.length != 3) {
-            return false;
+            return Optional.empty();
         }
 
         try {
             val payload = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
             val exp = JsonUtils.readTree(payload).path("exp");
 
-            return exp.isNumber() && exp.asLong() <= now.getEpochSecond();
+            return exp.isNumber() ? Optional.of(Instant.ofEpochSecond(exp.asLong())) : Optional.empty();
         } catch (Exception e) {
             // not a JWT we can read, so there's nothing to say about its expiry
-            return false;
+            return Optional.empty();
         }
     }
 }

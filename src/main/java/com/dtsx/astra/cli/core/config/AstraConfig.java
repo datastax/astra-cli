@@ -13,6 +13,7 @@ import com.dtsx.astra.cli.core.parsers.ini.IniParseException;
 import com.dtsx.astra.cli.core.parsers.ini.ast.IniKVPair;
 import com.dtsx.astra.cli.core.parsers.ini.ast.IniSection;
 import com.dtsx.astra.cli.utils.FileUtils;
+import com.dtsx.astra.cli.utils.JwtUtils;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.*;
 import org.apache.commons.io.file.PathUtils;
@@ -251,7 +252,9 @@ public class AstraConfig {
     public Optional<WebLogin> lookupWebLogin(ProfileName profileName) {
         return lookupSection(profileName.unwrap())
             .flatMap((section) -> {
-                val expiresAt = section.lookupKey(TOKEN_EXPIRES_AT_KEY).flatMap(AstraConfig::parseEpochSeconds);
+                // a login whose server sent no expires_in stores no expiry, but the access token itself carries one
+                val expiresAt = section.lookupKey(TOKEN_EXPIRES_AT_KEY).flatMap(AstraConfig::parseEpochSeconds)
+                    .or(() -> section.lookupKey(SESSION_TOKEN_KEY).flatMap(JwtUtils::expiresAt));
                 val refreshToken = section.lookupKey(REFRESH_TOKEN_KEY).filter(r -> !r.isBlank());
 
                 if (expiresAt.isEmpty() || refreshToken.isEmpty()) {

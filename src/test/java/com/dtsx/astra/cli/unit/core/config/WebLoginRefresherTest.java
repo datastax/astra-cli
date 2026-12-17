@@ -9,6 +9,7 @@ import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
+import com.dtsx.astra.cli.unit.utils.JwtUtilsTest;
 import com.dtsx.astra.cli.utils.WebLoginClient.AccessToken;
 import com.dtsx.astra.cli.utils.WebLoginClient.InvalidGrantException;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
@@ -160,6 +161,28 @@ public class WebLoginRefresherTest {
 
         assertThat(refreshCalls).hasSize(1);
         assertThat(config.lookupWebLogin(WEB)).hasValueSatisfying(l -> assertThat(l.expiresAt()).isEqualTo(NOW.plus(WebLoginRefresher.FALLBACK_LIFETIME)));
+    }
+
+    @Test
+    void a_renewed_expiry_never_outlasts_the_exp_of_the_new_token() {
+        val jwt = JwtUtilsTest.jwtWithPayload("{\"exp\":" + NOW.plusSeconds(300).getEpochSecond() + "}");
+        server = (_) -> new AccessToken(jwt, null, "new-refresh");
+        val config = configWithLoginExpiringAt(NOW.plusSeconds(30));
+
+        refresher().refreshIfNeeded(config, WEB);
+
+        assertThat(config.lookupWebLogin(WEB)).hasValueSatisfying(l -> assertThat(l.expiresAt()).isEqualTo(NOW.plusSeconds(300)));
+    }
+
+    @Test
+    void a_renewed_expiry_from_expires_in_is_also_capped_at_the_exp_of_the_new_token() {
+        val jwt = JwtUtilsTest.jwtWithPayload("{\"exp\":" + NOW.plusSeconds(300).getEpochSecond() + "}");
+        server = (_) -> new AccessToken(jwt, 900L, "new-refresh");
+        val config = configWithLoginExpiringAt(NOW.plusSeconds(30));
+
+        refresher().refreshIfNeeded(config, WEB);
+
+        assertThat(config.lookupWebLogin(WEB)).hasValueSatisfying(l -> assertThat(l.expiresAt()).isEqualTo(NOW.plusSeconds(300)));
     }
 
     @Test

@@ -203,6 +203,23 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
     }
 
     private Profile resolveProfileFromConfig(AstraConfig config, ProfileName targetProfileName) {
+        val profile = lookupProfileOrThrow(config, targetProfileName);
+
+        // an AstraCS profile has nothing to renew, and a command that will refuse a login token anyway should say so without a network call
+        if (!profile.isSessionToken() || requiresAstraCsToken()) {
+            return profile;
+        }
+
+        WebLoginRefresher.forContext(ctx).refreshIfNeeded(config, targetProfileName, minTokenLifetime());
+
+        // the refresher reloads the config under its lock, so another process may have deleted the profile since the first lookup
+        val currentProfile = lookupProfileOrThrow(config, targetProfileName);
+        failIfLoginExpired(currentProfile, targetProfileName);
+
+        return currentProfile;
+    }
+
+    private Profile lookupProfileOrThrow(AstraConfig config, ProfileName targetProfileName) {
         val profile = config.lookupProfile(targetProfileName);
 
         if (profile.isEmpty()) {
@@ -276,17 +293,7 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
             }
         }
 
-        // an AstraCS profile has nothing to renew, and a command that will refuse a login token anyway should say so without a network call
-        if (!profile.get().isSessionToken() || requiresAstraCsToken()) {
-            return profile.get();
-        }
-
-        WebLoginRefresher.forContext(ctx).refreshIfNeeded(config, targetProfileName, minTokenLifetime());
-
-        val currentProfile = config.lookupProfile(targetProfileName).orElseThrow();
-        failIfLoginExpired(currentProfile, targetProfileName);
-
-        return currentProfile;
+        return profile.get();
     }
 
     // Client-side convenience only, the server still validates.
