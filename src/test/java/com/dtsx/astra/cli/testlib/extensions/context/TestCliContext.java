@@ -107,9 +107,6 @@ public class TestCliContext implements AutoCloseable {
             public boolean isTty() {
                 return true;
             }
-
-            @Override
-            public void openUrl(String url) { /* never open a real browser in tests */ }
         };
     }
 

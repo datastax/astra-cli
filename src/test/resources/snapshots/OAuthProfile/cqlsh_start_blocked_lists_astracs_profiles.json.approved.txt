@@ -7,8 +7,8 @@ stdout:   "code" : "ILLEGAL_OPERATION",
 stdout:   "message" : "Error: 'astra db cqlsh start' needs an AstraCS token, but profile 'work' holds a short-lived login token (JWT).\n\nProfiles in your .astrarc file that hold an AstraCS token:\n- 'prod'\n- 'staging'",
 stdout:   "data" : null,
 stdout:   "nextSteps" : [ {
-stdout:     "comment" : "Switch to a profile with an AstraCS token:",
-stdout:     "command" : "astra auth-switch --profile prod"
+stdout:     "comment" : "Use a profile with an AstraCS token:",
+stdout:     "command" : "astra config use prod"
 stdout:   } ]
 stdout: }
 ---- end ----

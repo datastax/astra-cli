@@ -207,7 +207,7 @@ public class AbstractConnectedCmdTest {
         public void astracs_profile_is_not_checked_for_expiry() {
             val cfgPath = AstraConfig.resolveDefaultAstraConfigFile(ctx.get());
             Files.createDirectories(cfgPath.getParent());
-            Files.writeString(cfgPath, "[default]\nASTRA_DB_APPLICATION_TOKEN=" + EXPIRED_JWT + "\n");
+            Files.writeString(cfgPath, "[default]\nASTRA_DB_APPLICATION_TOKEN=" + Fixtures.Token.unsafeUnwrap() + "\n");
 
             assertThat(mkCmdWithOpts(new ConnectionOptions()).profile().isSessionToken()).isFalse();
         }
