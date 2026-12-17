@@ -1,0 +1,13 @@
+---- meta ----
+command: astra dotenv write --db two_regions_db
+exit_code: 2
+---- output ----
+stderr: Error: 'astra dotenv write' needs an AstraCS token, but profile 'work' holds a short-lived login token (JWT).
+stderr: 
+stderr: Profiles in your .astrarc file that hold an AstraCS token:
+stderr: - 'prod'
+stderr: - 'staging'
+stderr: 
+stderr: # Switch to a profile with an AstraCS token:
+stderr: $ astra auth-switch --profile prod
+---- end ----

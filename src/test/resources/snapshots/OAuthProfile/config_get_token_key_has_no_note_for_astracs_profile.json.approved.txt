@@ -1,0 +1,9 @@
+---- meta ----
+command: astra config get prod --key ASTRA_DB_APPLICATION_TOKEN -o json
+exit_code: 0
+---- output ----
+stdout: {
+stdout:   "code" : "OK",
+stdout:   "data" : "AstraCS:fakefakefakefakefakefake:fakefakefakefakefakefakefakefakefakefakefakefakefakefakefakefake"
+stdout: }
+---- end ----

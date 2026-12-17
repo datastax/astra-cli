@@ -1,0 +1,11 @@
+---- meta ----
+command: astra db cqlsh start two_regions_db
+exit_code: 2
+---- output ----
+stderr: Failed to install cqlsh: offline
+stderr: 
+stderr: Please ensure you have a stable network connection and sufficient permissions, then try again.
+stderr: 
+stderr: # Retry installation:
+stderr: $ astra db cqlsh version
+---- end ----

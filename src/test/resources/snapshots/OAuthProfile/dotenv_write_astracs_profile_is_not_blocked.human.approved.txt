@@ -1,0 +1,12 @@
+---- meta ----
+command: astra dotenv write -k ASTRA_DB_ID --db two_regions_db
+exit_code: 0
+---- output ----
+stderr: [WARNING] astra dotenv commands are still in beta and may change without notice.
+stdout: A new env file has been created at '.env'.
+stdout: 
+stdout: Please double check the content of the file before using it, and manually add it to your .gitignore file.
+stdout: 
+stdout: # View the env file
+stdout: $ cat .env
+---- end ----
