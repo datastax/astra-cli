@@ -23,8 +23,6 @@ stdout: Use --help-all to get the full options list
 stdout: 
 stdout: Commands:
 stdout:   setup      Interactively set up the Astra CLI and create profiles
-stdout:   login      Log in to your Astra account
-stdout:   logout     Log out of an Astra session and revoke credentials
 stdout:   config     Manage your Astra CLI configuration profiles
 stdout:   db         Manage your Astra databases
 stdout:   dotenv     Easily create and update your .env files (beta)

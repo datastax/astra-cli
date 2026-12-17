@@ -83,9 +83,17 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
             ? "No profile in your .astrarc file holds an AstraCS token."
             : "Profiles in your .astrarc file that hold an AstraCS token:\n" + names.stream().map(n -> "  - " + ctx.highlight(n)).reduce((a, b) -> a + "\n" + b).orElseThrow();
 
+        val configFileOpt = (cachedConfig == null || cachedConfig.backingFile().equals(AstraConfig.resolveDefaultAstraConfigFile(ctx)))
+            ? ""
+            : " -cf " + cachedConfig.backingFile();
+
+        val usableName = names.stream().filter(n -> !n.equals(ProfileName.DEFAULT.unwrap())).findFirst(); // 'config use' rejects 'default'
+
         val hint = (names.isEmpty())
-            ? new Hint("Create a profile with an AstraCS token:", "${cli.name} config create <name> --token <token> [--env <env>]")
-            : new Hint("Use a profile with an AstraCS token:", "${cli.name} config use " + names.getFirst());
+            ? new Hint("Create a profile with an AstraCS token:", "${cli.name} config create <name> --token <token> [--env <env>]" + configFileOpt)
+            : (usableName.isPresent())
+                ? new Hint("Use a profile with an AstraCS token:", "${cli.name} config use " + usableName.get() + configFileOpt)
+                : new Hint("Use the profile with an AstraCS token:", originalArgs(), "--profile " + names.getFirst());
 
         throw new AstraCliException(ILLEGAL_OPERATION, """
           @|bold,red Error: '%s' needs an AstraCS token, but profile '%s' holds a short-lived login token (JWT).|@
@@ -203,6 +211,23 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
     }
 
     private Profile resolveProfileFromConfig(AstraConfig config, ProfileName targetProfileName) {
+        val profile = lookupProfileOrThrow(config, targetProfileName);
+
+        // an AstraCS profile has nothing to renew, and a command that will refuse a login token anyway should say so without a network call
+        if (!profile.isSessionToken() || requiresAstraCsToken()) {
+            return profile;
+        }
+
+        WebLoginRefresher.forContext(ctx).refreshIfNeeded(config, targetProfileName, minTokenLifetime());
+
+        // the refresher reloads the config under its lock, so another process may have deleted the profile since the first lookup
+        val currentProfile = lookupProfileOrThrow(config, targetProfileName);
+        failIfLoginExpired(currentProfile, targetProfileName);
+
+        return currentProfile;
+    }
+
+    private Profile lookupProfileOrThrow(AstraConfig config, ProfileName targetProfileName) {
         val profile = config.lookupProfile(targetProfileName);
 
         if (profile.isEmpty()) {
@@ -276,17 +301,7 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
             }
         }
 
-        // an AstraCS profile has nothing to renew, and a command that will refuse a login token anyway should say so without a network call
-        if (!profile.get().isSessionToken() || requiresAstraCsToken()) {
-            return profile.get();
-        }
-
-        WebLoginRefresher.forContext(ctx).refreshIfNeeded(config, targetProfileName, minTokenLifetime());
-
-        val currentProfile = config.lookupProfile(targetProfileName).orElseThrow();
-        failIfLoginExpired(currentProfile, targetProfileName);
-
-        return currentProfile;
+        return profile.get();
     }
 
     // Client-side convenience only, the server still validates.
@@ -302,7 +317,7 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
         """.formatted(
             profileName.unwrap()
         ), List.of(
-            new Hint("Log in again:", "${cli.name} login" + (profileName.isDefault() ? "" : " --name " + profileName.unwrap() + " --no-default"))
+            new Hint("Log in again:", "${cli.name} config login" + (profileName.isDefault() ? "" : " --name " + profileName.unwrap() + " --no-default"))
         ));
     }
 

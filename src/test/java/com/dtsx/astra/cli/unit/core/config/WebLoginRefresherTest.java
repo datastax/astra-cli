@@ -9,6 +9,7 @@ import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
+import com.dtsx.astra.cli.unit.utils.JwtUtilsTest;
 import com.dtsx.astra.cli.utils.WebLoginClient.AccessToken;
 import com.dtsx.astra.cli.utils.WebLoginClient.InvalidGrantException;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
@@ -163,6 +164,28 @@ public class WebLoginRefresherTest {
     }
 
     @Test
+    void a_renewed_expiry_never_outlasts_the_exp_of_the_new_token() {
+        val jwt = JwtUtilsTest.jwtWithPayload("{\"exp\":" + NOW.plusSeconds(300).getEpochSecond() + "}");
+        server = (_) -> new AccessToken(jwt, null, "new-refresh");
+        val config = configWithLoginExpiringAt(NOW.plusSeconds(30));
+
+        refresher().refreshIfNeeded(config, WEB);
+
+        assertThat(config.lookupWebLogin(WEB)).hasValueSatisfying(l -> assertThat(l.expiresAt()).isEqualTo(NOW.plusSeconds(300)));
+    }
+
+    @Test
+    void a_renewed_expiry_from_expires_in_is_also_capped_at_the_exp_of_the_new_token() {
+        val jwt = JwtUtilsTest.jwtWithPayload("{\"exp\":" + NOW.plusSeconds(300).getEpochSecond() + "}");
+        server = (_) -> new AccessToken(jwt, 900L, "new-refresh");
+        val config = configWithLoginExpiringAt(NOW.plusSeconds(30));
+
+        refresher().refreshIfNeeded(config, WEB);
+
+        assertThat(config.lookupWebLogin(WEB)).hasValueSatisfying(l -> assertThat(l.expiresAt()).isEqualTo(NOW.plusSeconds(300)));
+    }
+
+    @Test
     void a_larger_margin_renews_a_token_the_default_margin_would_leave_alone() {
         val config = configWithLoginExpiringAt(NOW.plusSeconds(300));
 
@@ -195,7 +218,7 @@ public class WebLoginRefresherTest {
 
     @Test
     void a_failed_refresh_of_an_expired_token_tells_the_user_to_log_in_again() {
-        server = (_) -> { throw new AstraCliException(INVALID_TOKEN, "Your login has expired or was revoked. Run 'astra login' to log in again."); };
+        server = (_) -> { throw new AstraCliException(INVALID_TOKEN, "Your login has expired or was revoked. Run 'astra config login' to log in again."); };
         val config = configWithLoginExpiringAt(NOW.minusSeconds(5));
 
         assertThatThrownBy(() -> refresher().refreshIfNeeded(config, WEB))
@@ -219,7 +242,7 @@ public class WebLoginRefresherTest {
 
     @Test
     void invalid_grant_while_token_is_still_valid_tells_the_user_to_log_in_again() {
-        server = (_) -> { throw new InvalidGrantException("Your login has expired or was revoked. Run 'astra login' to log in again."); };
+        server = (_) -> { throw new InvalidGrantException("Your login has expired or was revoked. Run 'astra config login' to log in again."); };
         val config = configWithLoginExpiringAt(NOW.plusSeconds(30)); // about to expire (within margin), but still valid
 
         assertThatThrownBy(() -> refresher().refreshIfNeeded(config, WEB))

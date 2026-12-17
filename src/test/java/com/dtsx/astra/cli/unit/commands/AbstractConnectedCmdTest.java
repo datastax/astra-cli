@@ -11,6 +11,7 @@ import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.output.ExitCode;
 import com.dtsx.astra.cli.core.properties.CliPropertiesImpl;
 import com.dtsx.astra.cli.operations.Operation;
 import com.dtsx.astra.cli.testlib.Fixtures;
@@ -180,7 +181,7 @@ public class AbstractConnectedCmdTest {
             assertThatThrownBy(cmd::profileContext)
                 .isInstanceOf(AstraCliException.class)
                 .hasMessageContaining("Your Astra login has expired")
-                .satisfies(e -> assertThat(((AstraCliException) e).nextSteps()).anyMatch(h -> h.command().equals("${cli.name} login")));
+                .satisfies(e -> assertThat(((AstraCliException) e).nextSteps()).anyMatch(h -> h.command().equals("${cli.name} config login")));
         }
 
         @Example
@@ -194,7 +195,7 @@ public class AbstractConnectedCmdTest {
 
             assertThatThrownBy(cmd::profileContext)
                 .isInstanceOf(AstraCliException.class)
-                .satisfies(e -> assertThat(((AstraCliException) e).nextSteps()).anyMatch(h -> h.command().equals("${cli.name} login --name work --no-default")));
+                .satisfies(e -> assertThat(((AstraCliException) e).nextSteps()).anyMatch(h -> h.command().equals("${cli.name} config login --name work --no-default")));
         }
 
         @Example
@@ -221,11 +222,13 @@ public class AbstractConnectedCmdTest {
         private static final String RENEWED_JWT = JwtUtilsTest.jwtWithPayload("{\"sub\":\"new\",\"exp\":4000000000}");
 
         private final AtomicInteger refreshRequests = new AtomicInteger();
+        private Runnable beforeRefreshReply = () -> {};
 
         private HttpServer startTokenServer() throws IOException {
             val server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/token", exchange -> {
                 refreshRequests.incrementAndGet();
+                beforeRefreshReply.run();
                 val body = ("{\"access_token\":\"" + RENEWED_JWT + "\",\"expires_in\":900,\"refresh_token\":\"new-refresh\"}").getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, body.length);
                 exchange.getResponseBody().write(body);
@@ -261,6 +264,31 @@ public class AbstractConnectedCmdTest {
                 writeDueLogin(server, "");
 
                 assertThat(mkCmdWithOpts(new ConnectionOptions()).profile().token().unsafeUnwrap()).isEqualTo(RENEWED_JWT);
+                assertThat(refreshRequests).hasValue(1);
+            } finally {
+                server.stop(0);
+            }
+        }
+
+        @Example
+        @SneakyThrows
+        public void a_profile_deleted_by_another_process_during_renewal_is_reported_as_not_found() {
+            val server = startTokenServer();
+            try {
+                writeDueLogin(server, "");
+                val cfgPath = AstraConfig.resolveDefaultAstraConfigFile(ctx.get());
+                beforeRefreshReply = () -> {
+                    try {
+                        Files.writeString(cfgPath, "[other]\nASTRA_DB_APPLICATION_TOKEN=" + Fixtures.Token.unsafeUnwrap() + "\n");
+                    } catch (IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                };
+
+                assertThatThrownBy(() -> mkCmdWithOpts(new ConnectionOptions()).profile())
+                    .isInstanceOf(AstraCliException.class)
+                    .hasMessageContaining("No default profile exists")
+                    .satisfies(e -> assertThat(((AstraCliException) e).code()).isEqualTo(ExitCode.PROFILE_NOT_FOUND));
                 assertThat(refreshRequests).hasValue(1);
             } finally {
                 server.stop(0);

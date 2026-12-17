@@ -131,7 +131,7 @@ public class WebLoginClient {
             return "Login failed.";
         }
         val base = switch (error) {
-            case "invalid_grant"  -> "Your login has expired or was revoked. Run 'astra login' to log in again.";
+            case "invalid_grant"  -> "Your login has expired or was revoked. Run 'astra config login' to log in again.";
             case "invalid_client" -> "Login failed: the client is not recognized or the redirect address is not allowed.";
             case "invalid_scope"  -> "Login failed: the requested scope is not allowed.";
             case "invalid_target" -> "Login failed: the requested resource is not allowed.";

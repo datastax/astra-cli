@@ -1,6 +1,5 @@
-package com.dtsx.astra.cli.commands;
+package com.dtsx.astra.cli.commands.config;
 
-import com.dtsx.astra.cli.commands.config.AbstractConfigCmd;
 import com.dtsx.astra.cli.core.CliConstants.$Profile;
 import com.dtsx.astra.cli.core.completions.impls.AvailableProfilesCompletion;
 import com.dtsx.astra.cli.core.config.ProfileName;
@@ -38,13 +37,13 @@ import static com.dtsx.astra.cli.utils.CollectionUtils.sequencedMapOf;
 )
 @Example(
     comment = "Log out of the default profile",
-    command = "${cli.name} logout"
+    command = "${cli.name} config logout"
 )
 @Example(
     comment = "Log out of a specific profile",
-    command = "${cli.name} logout -p my_profile"
+    command = "${cli.name} config logout -p my_profile"
 )
-public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
+public class ConfigLogoutCmd extends AbstractConfigCmd<LogoutResult> {
     @Option(
         names = { $Profile.LONG, $Profile.SHORT },
         description = "The @|code .astrarc|@ profile to log out of. Can be set via @|code " + ConstEnvVars.PROFILE + "|@.",

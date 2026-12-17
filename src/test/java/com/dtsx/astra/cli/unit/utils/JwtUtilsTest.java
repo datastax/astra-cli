@@ -44,6 +44,20 @@ public class JwtUtilsTest {
     }
 
     @Test
+    void expiresAt_reads_a_numeric_exp() {
+        assertThat(JwtUtils.expiresAt(jwtWithPayload("{\"exp\":1800000000}"))).hasValue(NOW);
+    }
+
+    @Test
+    void expiresAt_is_empty_when_there_is_no_readable_exp() {
+        assertThat(JwtUtils.expiresAt(jwtWithPayload("{\"sub\":\"u\"}"))).isEmpty();
+        assertThat(JwtUtils.expiresAt(jwtWithPayload("{\"exp\":\"soon\"}"))).isEmpty();
+        assertThat(JwtUtils.expiresAt(jwtWithPayload("{\"exp\":1e300}"))).isEmpty();
+        assertThat(JwtUtils.expiresAt("eyJhbGciOiJSUzI1NiJ9.not-base64!.sig")).isEmpty();
+        assertThat(JwtUtils.expiresAt("AstraCS:abcdefghijklmnopqrstuvwx:0123456789")).isEmpty();
+    }
+
+    @Test
     void tokens_without_a_readable_exp_are_never_considered_expired() {
         assertThat(JwtUtils.isExpired(jwtWithPayload("{\"sub\":\"u\"}"), NOW)).isFalse();
         assertThat(JwtUtils.isExpired(jwtWithPayload("{\"exp\":\"soon\"}"), NOW)).isFalse();

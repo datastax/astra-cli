@@ -114,19 +114,19 @@ astra setup
 
 The `astra config` subcommands can be further used to manage your configuration profiles.
 
-Alternatively, `astra login` signs you in through your browser (OAuth2 with PKCE), where you choose your organization and role, and saves the resulting session token as a profile.
+Alternatively, `astra config login` signs you in through your browser (OAuth2 with PKCE), where you choose your organization and role, and saves the resulting session token as a profile.
 
 Each profile holds one kind of credential:
 
-- a browser-login session token (`ASTRA_SESSION_TOKEN`), a short-lived JWT written by `astra login`;
+- a browser-login session token (`ASTRA_SESSION_TOKEN`), a short-lived JWT written by `astra config login`;
 - an AstraCS token (`ASTRA_DB_APPLICATION_TOKEN`), written by `astra setup` or `astra config create --token`. AstraCS tokens are still supported and behave as before, and the CLI does not check them for login expiry.
 
-`astra login` will not overwrite a profile that holds an AstraCS token; pick another profile with `--name <name>` instead.
+`astra config login` will not overwrite a profile that holds an AstraCS token; pick another profile with `--name <name>` instead.
 
 ### Logging in with the browser
 
 ```bash
-astra login [--name <profile>] [--no-default] [--database <endpoint>] [--scope "<scopes>"]
+astra config login [--name <profile>] [--no-default] [--database <endpoint>] [--scope "<scopes>"]
 ```
 
 - The organization and role are chosen in the browser. There is no role flag.
@@ -143,7 +143,7 @@ Renewal does not widen the grant: per the session-service source, the login serv
 
 ### Logging out
 
-`astra logout [-p profile]` revokes the login's refresh token at the stored revocation endpoint, then removes the profile (and its default copy). Per the session-service source, revoking also expires the linked AstraCS token. The profile is chosen like for other commands: `-p`/`--profile`, then `ASTRA_PROFILE`, then `default`. A failure at the server prints a warning and never stops the local cleanup. If the revoke call fails or no endpoint is stored, the token stays valid until it expires. With `-o json` the output includes `revokedOnServer` and `refreshTokenRevocation`.
+`astra config logout [-p profile]` revokes the login's refresh token at the stored revocation endpoint, then removes the profile (and its default copy). Per the session-service source, revoking also expires the linked AstraCS token. The profile is chosen like for other commands: `-p`/`--profile`, then `ASTRA_PROFILE`, then `default`. A failure at the server prints a warning and never stops the local cleanup. If the revoke call fails or no endpoint is stored, the token stays valid until it expires. With `-o json` the output includes `revokedOnServer` and `refreshTokenRevocation`.
 
 ### Commands that need an AstraCS token
 
@@ -616,7 +616,7 @@ The Astra CLI will now respect the `$XDG_DATA_HOME` and `$XDG_CONFIG_HOME` envir
     <li>removed `astra-init` script in favor of the `astra compgen` command</li>
     <li>removed `astra login` since it was just an alias of `astra setup`</li>
     <li>`setup` command has been completely rewritten and improved to be much more interactive and user-friendly</li>
-    <li>`astra login` is back as a browser login (OAuth2 with PKCE): you pick your organization and role in the browser, and the resulting session token is stored in your `.astrarc`</li>
+    <li>`astra config login` is back as a browser login (OAuth2 with PKCE): you pick your organization and role in the browser, and the resulting session token is stored in your `.astrarc`</li>
     <li>fewer API calls will be made due to better internal caching and logic (commands may be much faster now!)</li>
     <li>fixed inconsistent shell coloring in places (--no-color now definitively works everywhere)</li>
     <li>fixed issues with not being able to use IDs in place of names in some places (e.g. `db delete [id]`)</li>

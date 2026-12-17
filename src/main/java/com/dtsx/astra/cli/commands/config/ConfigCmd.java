@@ -15,8 +15,10 @@ import picocli.CommandLine.Command;
         ConfigDeleteCmd.class,
         ConfigRenameCmd.class,
         ConfigUseCmd.class,
+        ConfigLoginCmd.class,
         ConfigPathCmd.class,
         ConfigHomeCmd.class,
+        ConfigLogoutCmd.class,
     }
 )
 @Example(

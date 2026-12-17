@@ -1,5 +1,6 @@
-package com.dtsx.astra.cli.commands;
+package com.dtsx.astra.cli.commands.config;
 
+import com.dtsx.astra.cli.commands.AbstractOperationalCmd;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.help.Example;
@@ -34,17 +35,17 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
 )
 @Example(
     comment = "Log in via browser (default)",
-    command = "${cli.name} login"
+    command = "${cli.name} config login"
 )
 @Example(
     comment = "Log in and save under a named profile",
-    command = "${cli.name} login --name my-org"
+    command = "${cli.name} config login --name my-org"
 )
 @Example(
     comment = "Log in and request a specific database",
-    command = "${cli.name} login --database https://<db-id>-<region>.apps.astra.datastax.com"
+    command = "${cli.name} config login --database https://<db-id>-<region>.apps.astra.datastax.com"
 )
-public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
+public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
     @Option(
         names = { "--name" },
         description = "Profile name to create or overwrite. Defaults to 'default'.",
@@ -120,7 +121,7 @@ public class LoginCmd extends AbstractOperationalCmd<LoginResult> {
                     } else {
                         lines.add("Requested scope: " + requested);
                         lines.add("Granted scope:   " + granted);
-                        lines.add("The server granted a different scope than what was requested. Run 'astra login --scope ...' again if you need a different set.");
+                        lines.add("The server granted a different scope than what was requested. Run 'astra config login --scope ...' again if you need a different set.");
                     }
                 },
                 () -> lines.add("Scope: " + granted)
