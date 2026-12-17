@@ -292,6 +292,49 @@ public class WebLoginRefresherTest {
         assertThat(refreshCalls).hasSize(1);
     }
 
+    @Test
+    void a_refused_token_is_renewed_even_though_it_is_not_close_to_expiring() {
+        val config = configWithLoginExpiringAt(NOW.plusSeconds(600));
+
+        refresher().refreshNow(config, WEB, AstraToken.mkUnsafe(OLD_JWT));
+
+        assertThat(refreshCalls).containsExactly("old-refresh");
+        assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(NEW_JWT);
+        assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))).hasValue("new-refresh");
+    }
+
+    @Test
+    void a_refused_token_that_another_process_already_replaced_is_not_renewed_again() {
+        val stale = configWithLoginExpiringAt(NOW.plusSeconds(600));
+        val other = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+
+        refresher().refreshNow(other, WEB, AstraToken.mkUnsafe(OLD_JWT));
+        refresher().refreshNow(stale, WEB, AstraToken.mkUnsafe(OLD_JWT));
+
+        assertThat(refreshCalls).hasSize(1);
+        assertThat(stale.profiles()).singleElement().satisfies(p -> assertThat(p.token().unsafeUnwrap()).isEqualTo(NEW_JWT));
+    }
+
+    @Test
+    void a_refused_token_of_a_profile_without_a_browser_login_is_left_alone() {
+        val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+        config.modify((c) -> c.createProfile(WEB, Fixtures.Token, AstraEnvironment.PROD));
+
+        refresher().refreshNow(config, WEB, Fixtures.Token);
+
+        assertThat(refreshCalls).isEmpty();
+    }
+
+    @Test
+    void a_rejected_refresh_token_on_a_forced_renewal_tells_the_user_to_log_in_again() {
+        server = (_) -> { throw new InvalidGrantException("revoked"); };
+        val config = configWithLoginExpiringAt(NOW.plusSeconds(600));
+
+        assertThatThrownBy(() -> refresher().refreshNow(config, WEB, AstraToken.mkUnsafe(OLD_JWT)))
+            .isInstanceOf(AstraCliException.class)
+            .hasMessageContaining("has expired");
+    }
+
     @SneakyThrows
     private static void deleteConfigFile(AstraConfig config) {
         Files.delete(config.backingFile());
