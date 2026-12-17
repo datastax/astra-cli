@@ -233,8 +233,10 @@ public class LoginOperation implements Operation<LoginResult> {
         // Stays null on every path that ends without a final outcome (timeout, interrupt, exception); the browser then gets the generic page.
         LoginResult result = null;
         try {
+            val sep = discovery.authorizationEndpoint().contains("?") ? "&" : "?";
             val authorizeUrl = discovery.authorizationEndpoint()
-                + "?response_type=code"
+                + sep
+                + "response_type=code"
                 + "&client_id=" + enc(CLIENT_ID)
                 + "&redirect_uri=" + enc(redirectUri)
                 + "&state=" + enc(expectedState)
@@ -357,6 +359,19 @@ public class LoginOperation implements Operation<LoginResult> {
             return Optional.of(new LoginError("Profile '" + profileName.unwrap() + "' holds an AstraCS token (ASTRA_DB_APPLICATION_TOKEN), which login does not overwrite. "
                 + "Use --name <other-profile> to log in under a different profile name."));
         }
+
+        if (request.setAsDefault() && !profileName.isDefault()) {
+            val defaultProfile = config.lookupProfile(ProfileName.DEFAULT);
+            if (defaultProfile.isPresent() && !defaultProfile.get().isSessionToken()) {
+                val tokenDuplicateExists = config.profiles().stream()
+                    .anyMatch(p -> !p.isDefault() && p.token().equals(defaultProfile.get().token()));
+                if (!tokenDuplicateExists) {
+                    return Optional.of(new LoginError("Profile 'default' holds an AstraCS token (ASTRA_DB_APPLICATION_TOKEN), which login does not overwrite. "
+                        + "Use --no-default to log in without overwriting the default profile."));
+                }
+            }
+        }
+
         return Optional.empty();
     }
 

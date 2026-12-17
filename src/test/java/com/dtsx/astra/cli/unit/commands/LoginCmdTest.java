@@ -335,6 +335,46 @@ public class LoginCmdTest {
 
         @Test
         @SneakyThrows
+        void preserves_existing_query_in_authorization_endpoint() {
+            val mockServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            val base = "http://127.0.0.1:" + mockServer.getAddress().getPort();
+
+            mockServer.createContext("/.well-known/oauth-authorization-server", exchange -> respond(exchange, 200, "application/json",
+                "{\"issuer\":\"" + base + "\","
+                    + "\"authorization_endpoint\":\"" + base + AUTHORIZE_PATH + "?tenant=astra\","
+                    + "\"token_endpoint\":\"" + base + "/v2/oauth/token\","
+                    + "\"revocation_endpoint\":\"" + base + "/v2/oauth/revoke\","
+                    + "\"code_challenge_methods_supported\":[\"S256\"]}"));
+
+            mockServer.createContext(AUTHORIZE_PATH, exchange -> {
+                exchange.getResponseHeaders().set("Location", "https://portal.test.example/consent");
+                respond(exchange, 302, "text/plain", "");
+            });
+
+            mockServer.createContext("/v2/oauth/token", exchange -> respond(exchange, 200, "application/json",
+                "{\"access_token\":\"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyNiJ9.sig\",\"token_type\":\"Bearer\",\"expires_in\":3600}"));
+            mockServer.start();
+
+            try {
+                val future = startOperation(new LoginRequest(
+                    Optional.of(base),
+                    Optional.of(ProfileName.mkUnsafe("query-profile")),
+                    false, Optional.empty(), Optional.empty(), Optional.empty()
+                ));
+
+                val authorizeUrl = waitForAuthorizeUrl();
+                assertThat(authorizeUrl).isNotNull();
+                assertThat(authorizeUrl).contains("?tenant=astra&response_type=code");
+                sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
+
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+            } finally {
+                mockServer.stop(0);
+            }
+        }
+
+        @Test
+        @SneakyThrows
         void refuses_to_start_when_the_server_does_not_advertise_s256() {
             val mockServer = newMockAuthServer(null, "[\"plain\"]", 302);
             mockServer.start();
@@ -1097,6 +1137,103 @@ public class LoginCmdTest {
             val saved = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("work")).orElseThrow();
             assertThat(saved.isSessionToken()).isFalse();
             assertThat(saved.token()).isEqualTo(Fixtures.Token);
+        }
+
+        @Test
+        @SneakyThrows
+        void refuses_to_overwrite_default_profile_holding_an_astracs_token_when_saving_as_default() {
+            AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
+                modCtx.createProfile(ProfileName.mkUnsafe("default"), Fixtures.Token, AstraEnvironment.PROD)
+            );
+
+            val result = startOperation(new LoginRequest(
+                Optional.of("http://127.0.0.1:1/v1/login"),
+                Optional.of(ProfileName.mkUnsafe("work")),
+                true, Optional.empty(), Optional.empty(), Optional.empty()
+            )).get(10, TimeUnit.SECONDS);
+
+            assertThat(result)
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .satisfies(e -> assertThat(e.message()).contains("--no-default"));
+
+            val saved = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.DEFAULT).orElseThrow();
+            assertThat(saved.isSessionToken()).isFalse();
+            assertThat(saved.token()).isEqualTo(Fixtures.Token);
+        }
+
+        @Test
+        @SneakyThrows
+        void allows_login_with_no_default_when_default_holds_an_astracs_token() {
+            AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
+                modCtx.createProfile(ProfileName.mkUnsafe("default"), Fixtures.Token, AstraEnvironment.PROD)
+            );
+
+            val mockServer = newMockAuthServer();
+            mockServer.createContext("/v2/oauth/token", exchange -> respond(exchange, 200, "application/json",
+                "{\"access_token\":\"" + JWT + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}"));
+            mockServer.start();
+
+            try {
+                val future = startOperation(new LoginRequest(
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of(ProfileName.mkUnsafe("work")),
+                    false, Optional.empty(), Optional.empty(), Optional.empty()
+                ));
+
+                val authorizeUrl = waitForAuthorizeUrl();
+                assertThat(authorizeUrl).isNotNull();
+                sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
+
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+
+                val savedDefault = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.DEFAULT).orElseThrow();
+                assertThat(savedDefault.isSessionToken()).isFalse();
+                assertThat(savedDefault.token()).isEqualTo(Fixtures.Token);
+
+                val savedWork = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("work")).orElseThrow();
+                assertThat(savedWork.isSessionToken()).isTrue();
+                assertThat(savedWork.token().unsafeUnwrap()).isEqualTo(JWT);
+            } finally {
+                mockServer.stop(0);
+            }
+        }
+
+        @Test
+        @SneakyThrows
+        void allows_login_as_default_when_astracs_token_is_duplicated_in_another_profile() {
+            AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx -> {
+                modCtx.createProfile(ProfileName.mkUnsafe("default"), Fixtures.Token, AstraEnvironment.PROD);
+                modCtx.createProfile(ProfileName.mkUnsafe("prod"), Fixtures.Token, AstraEnvironment.PROD);
+            });
+
+            val mockServer = newMockAuthServer();
+            mockServer.createContext("/v2/oauth/token", exchange -> respond(exchange, 200, "application/json",
+                "{\"access_token\":\"" + JWT + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}"));
+            mockServer.start();
+
+            try {
+                val future = startOperation(new LoginRequest(
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of(ProfileName.mkUnsafe("work")),
+                    true, Optional.empty(), Optional.empty(), Optional.empty()
+                ));
+
+                val authorizeUrl = waitForAuthorizeUrl();
+                assertThat(authorizeUrl).isNotNull();
+                sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
+
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+
+                val savedDefault = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.DEFAULT).orElseThrow();
+                assertThat(savedDefault.isSessionToken()).isTrue();
+                assertThat(savedDefault.token().unsafeUnwrap()).isEqualTo(JWT);
+
+                val savedProd = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("prod")).orElseThrow();
+                assertThat(savedProd.isSessionToken()).isFalse();
+                assertThat(savedProd.token()).isEqualTo(Fixtures.Token);
+            } finally {
+                mockServer.stop(0);
+            }
         }
 
         @Test
