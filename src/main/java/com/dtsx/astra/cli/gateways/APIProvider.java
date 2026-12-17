@@ -3,9 +3,9 @@ package com.dtsx.astra.cli.gateways;
 import com.datastax.astra.client.admin.DatabaseAdmin;
 import com.datastax.astra.client.databases.Database;
 import com.dtsx.astra.cli.core.CliContext;
+import com.dtsx.astra.cli.core.config.TokenSource;
 import com.dtsx.astra.cli.core.models.DbRef;
 import com.dtsx.astra.cli.core.models.KeyspaceRef;
-import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.core.models.PcuRef;
 import com.dtsx.astra.sdk.pcu.PCUGroupOpsClient;
 import com.dtsx.astra.sdk.pcu.PCUGroupsOpsClient;
@@ -18,9 +18,12 @@ import org.jetbrains.annotations.NotNull;
 import java.util.Optional;
 
 public interface APIProvider {
-    static APIProvider mkDefault(CliContext ctx, AstraToken token, AstraEnvironment env) {
-        return new APIProviderImpl(ctx, token, env, GlobalInfoCache.INSTANCE, GlobalInfoCache.INSTANCE);
+    static APIProvider mkDefault(CliContext ctx, TokenSource tokenSource, AstraEnvironment env) {
+        return new APIProviderImpl(ctx, tokenSource, env, GlobalInfoCache.INSTANCE, GlobalInfoCache.INSTANCE);
     }
+
+    /** The token sent with each request, which is renewed during a long-running command if it is a browser login. */
+    TokenSource tokenSource();
 
     AstraOpsClient astraOpsClient();
 

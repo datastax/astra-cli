@@ -3,6 +3,8 @@ package com.dtsx.astra.cli.gateways;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.completions.CompletionsCache;
 import com.dtsx.astra.cli.core.completions.caches.RoleCompletionsCache;
+import com.dtsx.astra.cli.core.config.SessionTokenSource;
+import com.dtsx.astra.cli.core.config.TokenSource;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.gateways.db.DbGateway;
 import com.dtsx.astra.cli.gateways.db.DbGatewayCompletionsCacheWrapper;
@@ -42,6 +44,7 @@ import com.dtsx.astra.cli.gateways.user.UserGatewayCompletionsCacheWrapper;
 import com.dtsx.astra.cli.gateways.user.UserGatewayImpl;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.RequiredArgsConstructor;
+import lombok.val;
 
 import java.util.function.Supplier;
 
@@ -49,9 +52,11 @@ import java.util.function.Supplier;
 public class GatewayProviderImpl implements GatewayProvider {
     private final Supplier<CliContext> ctxSupplier;
 
+    private volatile SessionTokenSource sessionLogin;
+
     @Override
     public DbGateway mkDbGateway(AstraToken token, AstraEnvironment env, CompletionsCache dbCompletionsCache) {
-        return new DbGatewayCompletionsCacheWrapper(new DbGatewayImpl(ctx(), apiProvider(token, env), token, env, GlobalInfoCache.INSTANCE), dbCompletionsCache);
+        return new DbGatewayCompletionsCacheWrapper(new DbGatewayImpl(ctx(), apiProvider(token, env), env, GlobalInfoCache.INSTANCE), dbCompletionsCache);
     }
 
     @Override
@@ -124,8 +129,19 @@ public class GatewayProviderImpl implements GatewayProvider {
         return new UpgradeGatewayImpl(ctx());
     }
 
+    @Override
+    public void useSessionLogin(SessionTokenSource login) {
+        this.sessionLogin = login;
+    }
+
     private APIProvider apiProvider(AstraToken token, AstraEnvironment env) {
-        return APIProvider.mkDefault(ctx(), token, env);
+        return APIProvider.mkDefault(ctx(), tokenSource(token), env);
+    }
+
+    // commands pass profile().token(), which is the token of the login when the command started, so that is how its gateways are told apart from a --token
+    public TokenSource tokenSource(AstraToken token) {
+        val login = sessionLogin;
+        return (login != null && login.isFor(token)) ? login : TokenSource.constant(token);
     }
 
     private CliContext ctx() {

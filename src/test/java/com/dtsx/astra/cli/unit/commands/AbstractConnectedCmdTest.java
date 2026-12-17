@@ -9,12 +9,14 @@ import com.dtsx.astra.cli.commands.ConnectionOptions.CredsSpec;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
+import com.dtsx.astra.cli.core.config.SessionTokenSource;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.core.output.ExitCode;
 import com.dtsx.astra.cli.core.properties.CliPropertiesImpl;
 import com.dtsx.astra.cli.operations.Operation;
 import com.dtsx.astra.cli.testlib.Fixtures;
+import com.dtsx.astra.cli.testlib.doubles.GatewayProviderMock;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.cli.unit.utils.JwtUtilsTest;
@@ -34,6 +36,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -338,6 +341,55 @@ public class AbstractConnectedCmdTest {
                 assertThat(mkCmdWithOpts(opts).profile().token()).isEqualTo(Fixtures.Token);
                 assertThat(refreshRequests).hasValue(0);
                 assertThat(Files.readString(AstraConfig.resolveDefaultAstraConfigFile(ctx.get()))).isEqualTo(written);
+            } finally {
+                server.stop(0);
+            }
+        }
+
+        private List<SessionTokenSource> recordSessionLogins() {
+            val logins = new ArrayList<SessionTokenSource>();
+
+            ctx.modify(c -> c.withGateways(new GatewayProviderMock() {
+                @Override
+                public void useSessionLogin(SessionTokenSource login) {
+                    logins.add(login);
+                }
+            }));
+            return logins;
+        }
+
+        @Example
+        @SneakyThrows
+        public void a_login_profile_hands_its_renewed_token_to_the_gateways_to_keep_renewing() {
+            val server = startTokenServer();
+            try {
+                writeDueLogin(server, "");
+                val logins = recordSessionLogins();
+
+                val token = mkCmdWithOpts(new ConnectionOptions()).profile().token();
+
+                assertThat(logins).singleElement().satisfies(login -> {
+                    assertThat(login.isFor(token)).isTrue();
+                    assertThat(login.get()).isEqualTo(token);
+                });
+                assertThat(refreshRequests).hasValue(1); // the one before the command started; asking the source adds none
+            } finally {
+                server.stop(0);
+            }
+        }
+
+        @Example
+        @SneakyThrows
+        public void an_astracs_profile_and_a_token_given_on_the_command_line_keep_a_fixed_token() {
+            val server = startTokenServer();
+            try {
+                writeDueLogin(server, "ASTRA_DB_APPLICATION_TOKEN=" + Fixtures.Token.unsafeUnwrap() + "\n");
+                val logins = recordSessionLogins();
+
+                mkCmdWithOpts(new ConnectionOptions()).profile();
+                mkCmdWithOpts(mkOpts(o -> o.$creds = new CredsSpec(Fixtures.Token, Optional.empty(), Optional.empty()))).profile();
+
+                assertThat(logins).isEmpty();
             } finally {
                 server.stop(0);
             }
