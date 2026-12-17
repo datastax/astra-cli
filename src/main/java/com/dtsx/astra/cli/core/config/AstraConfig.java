@@ -21,6 +21,7 @@ import org.jetbrains.annotations.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -37,6 +38,8 @@ import static com.dtsx.astra.sdk.utils.AstraEnvironment.PROD;
 public class AstraConfig {
     public static final String TOKEN_KEY = "ASTRA_DB_APPLICATION_TOKEN";
     public static final String SESSION_TOKEN_KEY = "ASTRA_SESSION_TOKEN";
+    public static final String REFRESH_TOKEN_KEY = "ASTRA_REFRESH_TOKEN";
+    public static final String TOKEN_EXPIRES_AT_KEY = "ASTRA_TOKEN_EXPIRES_AT";
     public static final String ENV_KEY = "ASTRA_ENV";
     public static final String LOCAL_ENDPOINT_KEY = "ASTRA_LOCAL_ENDPOINT";
 
@@ -208,6 +211,39 @@ public class AstraConfig {
             .findFirst();
     }
 
+    /**
+     * Every browser-login profile that holds the same login as {@code profileName}, itself included, since
+     * {@link ProfileModificationCtx#setDefault} makes a copy under a second name. Empty if it isn't a browser login.
+     */
+    public List<ProfileName> profilesSharingLogin(ProfileName profileName) {
+        val target = lookupSection(profileName.unwrap()).filter(AstraConfig::isWebLogin);
+
+        if (target.isEmpty()) {
+            return List.of();
+        }
+        val secret = loginSecret(target.get());
+
+        return backingIniFile.getSections().stream()
+            .filter(AstraConfig::isWebLogin)
+            .filter((s) -> secret.equals(loginSecret(s)))
+            .map((s) -> ProfileName.mkUnsafe(s.name()))
+            .toList();
+    }
+
+    private static boolean isWebLogin(IniSection section) {
+        return section.lookupKey(TOKEN_KEY).isEmpty()
+            && (section.lookupKey(TOKEN_EXPIRES_AT_KEY).isPresent()
+                || section.lookupKey(SESSION_TOKEN_KEY).isPresent()
+                || section.lookupKey(REFRESH_TOKEN_KEY).isPresent());
+    }
+
+    /** What identifies a login: its refresh token, or its session token. */
+    private static String loginSecret(IniSection section) {
+        return section.lookupKey(REFRESH_TOKEN_KEY).filter(r -> !r.isBlank())
+            .or(() -> section.lookupKey(SESSION_TOKEN_KEY))
+            .orElse("");
+    }
+
     public void modify(Consumer<ProfileModificationCtx> consumer) {
         val modCtx = new ProfileModificationCtx();
         consumer.accept(modCtx);
@@ -248,6 +284,26 @@ public class AstraConfig {
             createProfile(name, token, env, Optional.empty());
         }
 
+        /**
+         * Creates a profile holding the access token of a browser login, plus its refresh token and expiry when the server issued them.
+         */
+        public void createWebProfile(ProfileName name, AstraToken accessToken, @Nullable String refreshToken, @Nullable Instant expiresAt, AstraEnvironment env) {
+            iniTransforms.add(ini -> {
+                ini.addSection(name.unwrap(), new TreeMap<>() {{
+                    put(SESSION_TOKEN_KEY, accessToken.unsafeUnwrap());
+                    if (refreshToken != null && !refreshToken.isBlank()) {
+                        put(REFRESH_TOKEN_KEY, refreshToken);
+                    }
+                    if (expiresAt != null) {
+                        put(TOKEN_EXPIRES_AT_KEY, String.valueOf(expiresAt.getEpochSecond()));
+                    }
+                    if (env != PROD) {
+                        put(ENV_KEY, env.name());
+                    }
+                }});
+            });
+        }
+
         public void createProfile(ProfileName name, AstraToken token, AstraEnvironment env, Optional<String> localEndpoint) {
             if (env.name().equalsIgnoreCase(LOCAL_NAME) && localEndpoint.isEmpty()) {
                 throw new AstraCliException(FILE_ISSUE, "LOCAL environment requires @'!" + LOCAL_ENDPOINT_KEY + "!@ to be set");
@@ -273,7 +329,7 @@ public class AstraConfig {
             deleteProfile(oldName);
         }
 
-        private void copyProfile(ProfileName src, ProfileName target) {
+        public void copyProfile(ProfileName src, ProfileName target) {
             iniTransforms.add((ini) -> {
                 val srcSection = ini.getSections().stream()
                     .filter(s -> s.name().equals(src.unwrap()))

@@ -114,10 +114,26 @@ astra setup
 
 The `astra config` subcommands can be further used to manage your configuration profiles.
 
+Alternatively, `astra config login` signs you in through your browser (OAuth2 with PKCE), where you choose your organization and role, and saves the resulting session token as a profile.
+
 Each profile holds one kind of credential:
 
 - a browser-login session token (`ASTRA_SESSION_TOKEN`), a short-lived JWT written by `astra config login`;
 - an AstraCS token (`ASTRA_DB_APPLICATION_TOKEN`), written by `astra setup` or `astra config create --token`. AstraCS tokens are still supported and behave as before, and the CLI does not check them for login expiry.
+
+`astra config login` will not overwrite a profile that holds an AstraCS token; pick another profile with `--name <name>` instead.
+
+### Logging in with the browser
+
+```bash
+astra config login [--name <profile>] [--no-default] [--database <endpoint>] [--scope "<scopes>"]
+```
+
+- The organization and role are chosen in the browser. There is no role flag.
+- `--database <endpoint>` sends the database URL as the RFC 8707 `resource`. `--scope` sends a space-delimited scope. These are requests: your choices in the browser decide what the token is granted.
+- The login server is found from the host of the login URL (`ASTRA_LOGIN_URL`, or the production login by default). The CLI reads that host's metadata from `/.well-known/oauth-authorization-server` (falling back to `/.well-known/openid-configuration`) and refuses metadata whose `issuer` is not exactly that host.
+- The authorize, token and revocation endpoints come from the metadata. They must use `https` and be on the same host as the login URL.
+- The access token, its refresh token and its expiry are stored in the profile in your `.astrarc`.
 
 ### Commands that need an AstraCS token
 
@@ -590,6 +606,7 @@ The Astra CLI will now respect the `$XDG_DATA_HOME` and `$XDG_CONFIG_HOME` envir
     <li>removed `astra-init` script in favor of the `astra compgen` command</li>
     <li>removed `astra login` since it was just an alias of `astra setup`</li>
     <li>`setup` command has been completely rewritten and improved to be much more interactive and user-friendly</li>
+    <li>`astra config login` is back as a browser login (OAuth2 with PKCE): you pick your organization and role in the browser, and the resulting session token is stored in your `.astrarc`</li>
     <li>fewer API calls will be made due to better internal caching and logic (commands may be much faster now!)</li>
     <li>fixed inconsistent shell coloring in places (--no-color now definitively works everywhere)</li>
     <li>fixed issues with not being able to use IDs in place of names in some places (e.g. `db delete [id]`)</li>
