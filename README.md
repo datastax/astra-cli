@@ -143,7 +143,7 @@ Renewal does not widen the grant: per the session-service source, the login serv
 
 ### Logging out
 
-`astra logout [-p profile]` revokes the login's refresh token at the stored revocation endpoint, then removes the profile (and its default copy). Per the session-service source, revoking also expires the linked AstraCS token. The profile is chosen like for other commands: `-p`/`--profile`, then `ASTRA_PROFILE`, then `default`. A failure at the server prints a warning and never stops the local cleanup. If the revoke call fails or no endpoint is stored, the token stays valid until it expires. With `-o json` the output includes `revokedOnServer` and `refreshTokenRevocation`.
+`astra config logout [-p profile]` revokes the login's refresh token at the stored revocation endpoint, then removes the profile (and its default copy). Per the session-service source, revoking also expires the linked AstraCS token. The profile is chosen like for other commands: `-p`/`--profile`, then `ASTRA_PROFILE`, then `default`. A failure at the server prints a warning and never stops the local cleanup. If the revoke call fails or no endpoint is stored, the token stays valid until it expires. With `-o json` the output includes `revokedOnServer` and `refreshTokenRevocation`.
 
 ### Commands that need an AstraCS token
 

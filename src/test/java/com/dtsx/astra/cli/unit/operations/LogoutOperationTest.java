@@ -176,4 +176,35 @@ public class LogoutOperationTest {
         assertThat(result).isEqualTo(new LoggedOut(List.of(WEB), Revocation.FAILED));
         assertThat(config.profiles()).isEmpty();
     }
+
+    @Test
+    void mixed_profile_with_pasted_and_session_keys_is_retained_on_logout_of_other() {
+        val config = config();
+        webLogin(config, "web", "the-refresh", AstraEnvironment.PROD);
+        
+        config.modify(c -> {
+            c.createWebProfile(ProfileName.mkUnsafe("mixed"), AstraToken.mkUnsafe(JWT), "the-refresh", EXPIRES_AT, AstraEnvironment.PROD);
+            c.setProfileKey(ProfileName.mkUnsafe("mixed"), AstraConfig.TOKEN_KEY, Fixtures.Token.unsafeUnwrap());
+        });
+
+        val result = op(config).execute();
+
+        assertThat(result).isEqualTo(new LoggedOut(List.of(WEB), Revocation.REVOKED));
+        assertThat(config.profiles()).hasSize(1);
+        assertThat(config.profiles().getFirst().nameOrDefault().unwrap()).isEqualTo("mixed");
+    }
+
+    @Test
+    void mixed_profile_itself_cannot_be_logged_out() {
+        val config = config();
+        config.modify(c -> {
+            c.createWebProfile(ProfileName.mkUnsafe("mixed"), AstraToken.mkUnsafe(JWT), "the-refresh", EXPIRES_AT, AstraEnvironment.PROD);
+            c.setProfileKey(ProfileName.mkUnsafe("mixed"), AstraConfig.TOKEN_KEY, Fixtures.Token.unsafeUnwrap());
+        });
+
+        val result = new LogoutOperation(config, ProfileName.mkUnsafe("mixed"), revokeCall).execute();
+
+        assertThat(result).isEqualTo(new NotABrowserLogin(ProfileName.mkUnsafe("mixed")));
+        assertThat(config.profiles()).hasSize(1);
+    }
 }

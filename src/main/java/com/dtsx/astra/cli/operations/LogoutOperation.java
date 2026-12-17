@@ -7,6 +7,7 @@ import java.util.function.BiConsumer;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
 import com.dtsx.astra.cli.core.config.ProfileName;
+import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.operations.LogoutOperation.LogoutResult;
 
 import lombok.RequiredArgsConstructor;
@@ -43,13 +44,20 @@ public class LogoutOperation implements Operation<LogoutResult> {
 
     @Override
     public LogoutResult execute() {
-        val profile = config.lookupProfile(profileName);
+        val profileOpt = config.lookupProfile(profileName);
 
-        if (profile.isEmpty()) {
+        if (profileOpt.isEmpty()) {
             return new ProfileNotFound(profileName);
         }
 
-        val sharing = config.profilesSharingLogin(profileName);
+        val profile = profileOpt.get();
+        if (!profile.isSessionToken()) {
+            return new NotABrowserLogin(profileName);
+        }
+
+        val sharing = config.profilesSharingLogin(profileName).stream()
+            .filter(pName -> config.lookupProfile(pName).map(Profile::isSessionToken).orElse(false))
+            .toList();
 
         if (sharing.isEmpty()) {
             return new NotABrowserLogin(profileName);
@@ -59,7 +67,7 @@ public class LogoutOperation implements Operation<LogoutResult> {
         val tokenToRevoke = config.lookupSection(profileName.unwrap())
             .flatMap((section) -> section.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))
             .filter((token) -> !token.isBlank())
-            .orElseGet(() -> profile.get().token().unsafeUnwrap());
+            .orElseGet(() -> profile.token().unsafeUnwrap());
 
         val revocation = revoke(config.lookupLoginGrant(profileName), tokenToRevoke);
 

@@ -1,6 +1,6 @@
 package com.dtsx.astra.cli.unit.commands;
 
-import com.dtsx.astra.cli.commands.LogoutCmd;
+import com.dtsx.astra.cli.commands.config.ConfigLogoutCmd;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
 import com.dtsx.astra.cli.core.config.ProfileName;
@@ -38,10 +38,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Checks the text printed by {@link LogoutCmd} for the three revocation outcomes.
+ * Checks the text printed by {@link ConfigLogoutCmd} for the three revocation outcomes.
  * The operation itself is covered by {@link LogoutOperationTest}.
  */
-public class LogoutCmdTest {
+public class ConfigLogoutCmdTest {
 
     @UseTestCtx(fs = "jimfs")
     private TestCliContext ctx;
@@ -58,14 +58,14 @@ public class LogoutCmdTest {
         }
     }
 
-    private LogoutCmd cmd() {
-        val cmd = new LogoutCmd();
+    private ConfigLogoutCmd cmd() {
+        val cmd = new ConfigLogoutCmd();
         cmd.initCtx(ctx.ref());
         cmd.$profileName = Optional.of(WEB);
         return cmd;
     }
 
-    private static class OpExposingLogoutCmd extends LogoutCmd {
+    private static class OpExposingLogoutCmd extends ConfigLogoutCmd {
         Operation<LogoutResult> op() {
             return mkOperation();
         }
@@ -89,7 +89,7 @@ public class LogoutCmdTest {
         config.modify(c -> c.createWebProfile(ProfileName.mkUnsafe(name), AstraToken.mkUnsafe(JWT), name + "-refresh", Instant.ofEpochSecond(2_000_000_000L), AstraEnvironment.PROD));
     }
 
-    private String render(LogoutCmd cmd, LoggedOut result) {
+    private String render(ConfigLogoutCmd cmd, LoggedOut result) {
         val output = cmd.execute(() -> result);
         return output.render(ctx.get());
     }
