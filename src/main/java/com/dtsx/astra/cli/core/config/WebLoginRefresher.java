@@ -4,6 +4,7 @@ import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.core.output.Hint;
+import com.dtsx.astra.cli.utils.JwtUtils;
 import com.dtsx.astra.cli.utils.WebLoginClient;
 import com.dtsx.astra.cli.utils.WebLoginClient.AccessToken;
 import com.dtsx.astra.cli.utils.WebLoginClient.InvalidGrantException;
@@ -110,7 +111,8 @@ public class WebLoginRefresher {
 
         // keep the old refresh token if the server didn't rotate it. A failure to save below must not be swallowed, since the old one is now used up
         val newRefreshToken = (renewed.refreshToken() != null) ? renewed.refreshToken() : login.refreshToken();
-        val newExpiresAt = clock.instant().plus((renewed.expiresIn() != null) ? Duration.ofSeconds(renewed.expiresIn()) : FALLBACK_LIFETIME);
+        val assumedExpiresAt = clock.instant().plus((renewed.expiresIn() != null) ? Duration.ofSeconds(renewed.expiresIn()) : FALLBACK_LIFETIME);
+        val newExpiresAt = JwtUtils.expiresAt(renewed.token()).filter(exp -> exp.isBefore(assumedExpiresAt)).orElse(assumedExpiresAt); // never claim more than the token itself says
 
         config.modify((c) -> c.rotateWebTokens(login.refreshToken(), newAccessToken, newRefreshToken, newExpiresAt));
         ctx.log().debug("Web login: renewed the access token for profile ", profileName.unwrap());
@@ -127,7 +129,7 @@ public class WebLoginRefresher {
         return new AstraCliException(INVALID_TOKEN, """
           @|bold,red Error: Your login for profile '%s' has expired and could not be renewed.|@%s
         """.formatted(profileName.unwrap(), reason), List.of(
-            new Hint("Log in again:", "${cli.name} login" + (profileName.isDefault() ? "" : " --name " + profileName.unwrap() + " --no-default"))
+            new Hint("Log in again:", "${cli.name} config login" + (profileName.isDefault() ? "" : " --name " + profileName.unwrap() + " --no-default"))
         ));
     }
 }

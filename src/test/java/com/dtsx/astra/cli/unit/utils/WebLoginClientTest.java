@@ -95,7 +95,7 @@ public class WebLoginClientTest {
         assertThatThrownBy(() -> client.refresh("old-refresh", "astra-cli"))
             .isInstanceOf(WebLoginClient.InvalidGrantException.class)
             .hasMessageContaining("expired or was revoked")
-            .hasMessageContaining("astra login")
+            .hasMessageContaining("astra config login")
             .hasMessageNotContaining("old-refresh");
     }
 

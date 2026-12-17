@@ -9,6 +9,7 @@ import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
+import com.dtsx.astra.cli.unit.utils.JwtUtilsTest;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.SneakyThrows;
 import lombok.val;
@@ -176,6 +177,46 @@ public class AstraConfigTest {
             assertThat(section.lookupKey(AstraConfig.REFRESH_TOKEN_KEY)).hasValue("refresh-a");
             assertThat(section.lookupKey(AstraConfig.TOKEN_EXPIRES_AT_KEY)).hasValue("2000000000");
             assertThat(section.lookupKey(AstraConfig.TOKEN_KEY)).isEmpty();
+        }
+
+        @Test
+        public void a_login_without_a_stored_expiry_takes_it_from_the_access_token() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            val jwt = JwtUtilsTest.jwtWithPayload("{\"exp\":2000000000}");
+            config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(jwt), "refresh-a", null, AstraEnvironment.PROD));
+
+            assertThat(config.lookupWebLogin(ProfileName.mkUnsafe("work"))).hasValueSatisfying(l -> assertThat(l.expiresAt()).isEqualTo(EXPIRES_AT));
+        }
+
+        @Test
+        public void a_stored_expiry_wins_over_the_one_in_the_access_token() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            val jwt = JwtUtilsTest.jwtWithPayload("{\"exp\":2100000000}");
+            config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(jwt), "refresh-a", EXPIRES_AT, AstraEnvironment.PROD));
+
+            assertThat(config.lookupWebLogin(ProfileName.mkUnsafe("work"))).hasValueSatisfying(l -> assertThat(l.expiresAt()).isEqualTo(EXPIRES_AT));
+        }
+
+        @Test
+        public void a_login_with_no_stored_expiry_and_no_exp_in_the_access_token_cannot_be_renewed() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), "refresh-a", null, AstraEnvironment.PROD));
+
+            assertThat(config.lookupWebLogin(ProfileName.mkUnsafe("work"))).isEmpty();
+        }
+
+        @Test
+        @SneakyThrows
+        public void section_with_astracs_key_is_not_a_web_login() {
+            val path = ctx.get().path(".astrarc");
+            Files.writeString(path, """
+                [work]
+                ASTRA_SESSION_TOKEN=%s
+                ASTRA_DB_APPLICATION_TOKEN=%s
+                """.formatted(JWT, Fixtures.Token.unsafeUnwrap()));
+
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), path, false);
+            assertThat(config.profilesSharingLogin(ProfileName.mkUnsafe("work"))).isEmpty();
         }
     }
 

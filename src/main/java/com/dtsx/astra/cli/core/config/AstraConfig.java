@@ -13,6 +13,7 @@ import com.dtsx.astra.cli.core.parsers.ini.IniParseException;
 import com.dtsx.astra.cli.core.parsers.ini.ast.IniKVPair;
 import com.dtsx.astra.cli.core.parsers.ini.ast.IniSection;
 import com.dtsx.astra.cli.utils.FileUtils;
+import com.dtsx.astra.cli.utils.JwtUtils;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.*;
 import org.apache.commons.io.file.PathUtils;
@@ -51,10 +52,10 @@ public class AstraConfig {
     public static final String ENV_KEY = "ASTRA_ENV";
     public static final String LOCAL_ENDPOINT_KEY = "ASTRA_LOCAL_ENDPOINT";
 
-    /** The {@code scope} the user asked for with {@code login --scope}. Written at login only when one was given; reused when {@code auth switch} logs in again. */
+    /** The {@code scope} the user asked for with {@code config login --scope}. Written at login only when one was given; reused when {@code config login --name <profile>} logs in again. */
     public static final String GRANT_REQUESTED_SCOPE_KEY = "ASTRA_GRANT_REQUESTED_SCOPE";
 
-    /** The RFC 8707 {@code resource} sent at login (the {@code --database} URL or {@code --resource}). Written at login only when one was sent; reused when {@code auth switch} logs in again. */
+    /** The RFC 8707 {@code resource} sent at login (the {@code --database} URL or {@code --resource}). Written at login only when one was sent; reused when {@code config login --name <profile>} logs in again. */
     public static final String GRANT_REQUESTED_RESOURCE_KEY = "ASTRA_GRANT_REQUESTED_RESOURCE";
 
     /** The scope the server actually granted, read from the access token or the token response. Written at login when the server reports one. */
@@ -251,7 +252,9 @@ public class AstraConfig {
     public Optional<WebLogin> lookupWebLogin(ProfileName profileName) {
         return lookupSection(profileName.unwrap())
             .flatMap((section) -> {
-                val expiresAt = section.lookupKey(TOKEN_EXPIRES_AT_KEY).flatMap(AstraConfig::parseEpochSeconds);
+                // a login whose server sent no expires_in stores no expiry, but the access token itself carries one
+                val expiresAt = section.lookupKey(TOKEN_EXPIRES_AT_KEY).flatMap(AstraConfig::parseEpochSeconds)
+                    .or(() -> section.lookupKey(SESSION_TOKEN_KEY).flatMap(JwtUtils::expiresAt));
                 val refreshToken = section.lookupKey(REFRESH_TOKEN_KEY).filter(r -> !r.isBlank());
 
                 if (expiresAt.isEmpty() || refreshToken.isEmpty()) {
@@ -317,9 +320,10 @@ public class AstraConfig {
     }
 
     private static boolean isWebLogin(IniSection section) {
-        return section.lookupKey(TOKEN_EXPIRES_AT_KEY).isPresent()
-            || section.lookupKey(SESSION_TOKEN_KEY).isPresent()
-            || section.lookupKey(REFRESH_TOKEN_KEY).isPresent();
+        return section.lookupKey(TOKEN_KEY).isEmpty()
+            && (section.lookupKey(TOKEN_EXPIRES_AT_KEY).isPresent()
+                || section.lookupKey(SESSION_TOKEN_KEY).isPresent()
+                || section.lookupKey(REFRESH_TOKEN_KEY).isPresent());
     }
 
     /** What identifies a login: its refresh token, or its session token. */
