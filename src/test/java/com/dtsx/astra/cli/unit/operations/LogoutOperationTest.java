@@ -10,9 +10,6 @@ import com.dtsx.astra.cli.operations.LogoutOperation.LoggedOut;
 import com.dtsx.astra.cli.operations.LogoutOperation.Revocation;
 import com.dtsx.astra.cli.operations.LogoutOperation.NotABrowserLogin;
 import com.dtsx.astra.cli.operations.LogoutOperation.ProfileNotFound;
-import com.dtsx.astra.cli.operations.config.ConfigGetOperation;
-import com.dtsx.astra.cli.operations.config.ConfigGetOperation.GetConfigRequest;
-import com.dtsx.astra.cli.operations.config.ConfigGetOperation.SpecificKeyValue;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
@@ -68,7 +65,7 @@ public class LogoutOperationTest {
     }
 
     private void webLoginWithoutGrant(AstraConfig config, String name, String refresh, AstraEnvironment env) {
-        config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe(name), AstraToken.parse(JWT).getRight(), refresh, EXPIRES_AT, env));
+        config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe(name), AstraToken.mkUnsafe(JWT), refresh, EXPIRES_AT, env));
     }
 
     @Test
@@ -156,12 +153,13 @@ public class LogoutOperationTest {
     }
 
     @Test
-    void config_get_can_still_read_the_token_of_a_session_profile_by_key() {
+    void still_removes_the_profile_when_the_revoke_call_throws_something_unexpected() {
         val config = config();
         webLogin(config, "web", "the-refresh", AstraEnvironment.PROD);
 
-        val result = new ConfigGetOperation(config, new GetConfigRequest("web", Optional.of(AstraConfig.SESSION_TOKEN_KEY))).execute();
+        val result = new LogoutOperation(config, WEB, (grant, token) -> { throw new IllegalArgumentException("bad uri"); }).execute();
 
-        assertThat(result).isEqualTo(new SpecificKeyValue(JWT));
+        assertThat(result).isEqualTo(new LoggedOut(List.of(WEB), Revocation.FAILED));
+        assertThat(config.profiles()).isEmpty();
     }
 }

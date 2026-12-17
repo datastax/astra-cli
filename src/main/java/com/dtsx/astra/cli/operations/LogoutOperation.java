@@ -7,19 +7,18 @@ import java.util.function.BiConsumer;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
 import com.dtsx.astra.cli.core.config.ProfileName;
-import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.operations.LogoutOperation.LogoutResult;
 
 import lombok.RequiredArgsConstructor;
 import lombok.val;
 
 /**
- * Ends a browser login so a stolen config file or copied token stops working: revokes the refresh token at the
- * session-service, then deletes the local profile (and the copies of it, such as the default profile).
+ * Ends a browser login: revokes the refresh token at the session-service, then deletes the local profile (and the
+ * copies of it, such as the default profile).
  * <p>
- * Revoking the refresh token at session-service also expires the linked AstraCS token (checked in
- * {@code oauth_revoke.go} / {@code oauth_token.go}, not against a deployed server).
- * The server call never stops the local cleanup.
+ * Per the session-service source ({@code oauth_revoke.go} / {@code oauth_token.go}), revoking the refresh token also
+ * expires the linked AstraCS token. The token only stops working when the revoke succeeds ({@link Revocation#REVOKED});
+ * otherwise it stays valid until it expires. Whatever the server call does, the local cleanup runs.
  */
 @RequiredArgsConstructor
 public class LogoutOperation implements Operation<LogoutResult> {
@@ -75,7 +74,7 @@ public class LogoutOperation implements Operation<LogoutResult> {
         try {
             revokeCall.accept(grant.get(), token);
             return Revocation.REVOKED;
-        } catch (AstraCliException e) {
+        } catch (RuntimeException e) {
             return Revocation.FAILED;
         }
     }
