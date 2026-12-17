@@ -57,6 +57,13 @@ public class OAuthProfileSnapshotTest extends BaseCmdSnapshotTest {
         ASTRA_ENV=DEV
         """.formatted(Fixtures.Token.unsafeUnwrap(), Fixtures.Token.unsafeUnwrap());
 
+    private static final String DEFAULT_ASTRA_CS_RC = OAUTH_ONLY_RC + """
+
+        [default]
+        ASTRA_DB_APPLICATION_TOKEN=%s
+        ASTRA_ENV=DEV
+        """.formatted(Fixtures.Token.unsafeUnwrap());
+
     private static final String ASTRA_CS_ONLY_RC = """
         [prod]
         ASTRA_DB_APPLICATION_TOKEN=%s
@@ -91,6 +98,11 @@ public class OAuthProfileSnapshotTest extends BaseCmdSnapshotTest {
         Files.writeString(path, content);
     }
 
+    @SneakyThrows
+    private void writeRcAt(TestCliContext ctx, String path, String content) {
+        Files.writeString(ctx.get().fs().getPath(path), content);
+    }
+
     private void assertNoTokenText(CmdOutput output) {
         val all = output.toSnapshot();
 
@@ -115,6 +127,25 @@ public class OAuthProfileSnapshotTest extends BaseCmdSnapshotTest {
     @TestForHumanOutput
     public void cqlsh_start_blocked_without_astracs_profiles(OutputType outputType) {
         verifyBlocked("db cqlsh start ${DatabaseName}", outputType, OAUTH_ONLY_RC);
+    }
+
+    @TestForHumanOutput
+    public void cqlsh_start_blocked_hints_profile_flag_when_only_default_holds_astracs_token(OutputType outputType) {
+        verifyBlocked("db cqlsh start ${DatabaseName}", outputType, DEFAULT_ASTRA_CS_RC);
+    }
+
+    @TestForHumanOutput
+    public void cqlsh_start_blocked_hints_config_file_for_custom_config_file(OutputType outputType) {
+        assertNoTokenText(verifyRun("db cqlsh start ${DatabaseName} -cf /custom_astrarc -p work", outputType, o -> o
+            .useJimfs()
+            .gateway(DbGateway.class)
+            .gateway(DownloadsGateway.class)
+            .gateway(OrgGateway.class)
+            .verify(g -> verifyNoInteractions(g.dbGateway(), g.downloadsGateway(), g.orgGateway())),
+            c -> {
+                c.modify(x -> x.withForceProfileForTesting(Optional.empty()));
+                writeRcAt(c, "/custom_astrarc", MIXED_RC);
+            }));
     }
 
     @TestForHumanOutput
