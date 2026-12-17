@@ -26,8 +26,6 @@ import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.*;
-import java.nio.file.attribute.PosixFilePermission;
-import java.util.Set;
 import java.util.function.Consumer;
 
 @UtilityClass
@@ -113,18 +111,6 @@ public class FileUtils {
            // whatever
         } catch (Exception e) {
             throw new CannotCreateFileException(path, extra, e);
-        }
-    }
-
-    // owner-read + owner-write (0600); ignored on file systems without POSIX permissions (Windows, jimfs in tests)
-    public void setOwnerReadWrite(Path path) {
-        try {
-            Files.setPosixFilePermissions(path, Set.of(
-                PosixFilePermission.OWNER_READ,
-                PosixFilePermission.OWNER_WRITE
-            ));
-        } catch (UnsupportedOperationException | IOException _) {
-            // best effort only
         }
     }
 
