@@ -10,7 +10,6 @@ import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.core.parsers.ini.IniFile;
 import com.dtsx.astra.cli.core.parsers.ini.IniParseException;
-import com.dtsx.astra.cli.core.parsers.ini.ast.IniKVPair;
 import com.dtsx.astra.cli.core.parsers.ini.ast.IniSection;
 import com.dtsx.astra.cli.utils.FileUtils;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
@@ -43,27 +42,6 @@ public class AstraConfig {
     public static final String TOKEN_EXPIRES_AT_KEY = "ASTRA_TOKEN_EXPIRES_AT";
     public static final String ENV_KEY = "ASTRA_ENV";
     public static final String LOCAL_ENDPOINT_KEY = "ASTRA_LOCAL_ENDPOINT";
-
-    /** The {@code scope} the user asked for with {@code login --scope}. Written at login only when one was given; reused when {@code auth switch} logs in again. */
-    public static final String GRANT_REQUESTED_SCOPE_KEY = "ASTRA_GRANT_REQUESTED_SCOPE";
-
-    /** The RFC 8707 {@code resource} sent at login (the {@code --database} URL or {@code --resource}). Written at login only when one was sent; reused when {@code auth switch} logs in again. */
-    public static final String GRANT_REQUESTED_RESOURCE_KEY = "ASTRA_GRANT_REQUESTED_RESOURCE";
-
-    /** The scope the server actually granted, read from the access token or the token response. Written at login when the server reports one. */
-    public static final String GRANT_SCOPE_KEY = "ASTRA_GRANT_SCOPE";
-
-    /** The audiences ({@code aud}) of the access token the server issued, space-separated; may differ from the requested resource. Written at login when the token has any. */
-    public static final String GRANT_AUD_KEY = "ASTRA_GRANT_AUD";
-
-    /** The authorization endpoint found by discovery at login. Always written at login; a profile without it has no usable grant and must log in again. */
-    public static final String GRANT_AUTHORIZE_ENDPOINT_KEY = "ASTRA_GRANT_AUTHORIZE_ENDPOINT";
-
-    /** The token endpoint found by discovery at login, used to renew the access token. Always written at login; a profile without it has no usable grant and must log in again. */
-    public static final String GRANT_TOKEN_ENDPOINT_KEY = "ASTRA_GRANT_TOKEN_ENDPOINT";
-
-    /** The revocation endpoint found by discovery at login, used by logout. Written at login only when the server advertises one; logout skips the server call without it. */
-    public static final String GRANT_REVOKE_ENDPOINT_KEY = "ASTRA_GRANT_REVOKE_ENDPOINT";
 
     private final CliContext ctx;
     @NonNull private IniFile backingIniFile;
@@ -234,20 +212,6 @@ public class AstraConfig {
     }
 
     /**
-     * What a browser login asked for and what the authorization server granted, kept apart from the tokens so the token
-     * storage can change without touching it. {@code aud} is what the server returned, which need not equal {@code requestedResource}.
-     */
-    public record LoginGrant(
-        Optional<String> requestedScope,
-        Optional<String> requestedResource,
-        Optional<String> scope,
-        List<String> aud,
-        String authorizeEndpoint,
-        String tokenEndpoint,
-        Optional<String> revokeEndpoint
-    ) {}
-
-    /**
      * Every browser-login profile that holds the same login as {@code profileName}, itself included, since
      * {@link ProfileModificationCtx#setDefault} makes a copy under a second name. Empty if it isn't a browser login.
      */
@@ -353,38 +317,6 @@ public class AstraConfig {
                     put(LOCAL_ENDPOINT_KEY, localEndpoint.get());
                 }
             }}));
-        }
-
-        /** Sets (or replaces) a single key in an existing profile's section, leaving its other keys alone. */
-        public void setProfileKey(ProfileName profileName, String key, String value) {
-            iniTransforms.add(ini -> {
-                val nodes = ini.nodes();
-
-                for (int i = 0; i < nodes.size(); i++) {
-                    if (!(nodes.get(i) instanceof IniSection section) || !section.name().equals(profileName.unwrap())) {
-                        continue;
-                    }
-
-                    val pairs = new ArrayList<>(section.pairs().stream()
-                        .filter(p -> !p.key().equals(key))
-                        .toList());
-                    pairs.add(new IniKVPair(List.of(), key, value));
-                    nodes.set(i, new IniSection(section.name(), pairs));
-                }
-            });
-        }
-
-        /** Records the grant of the login saved by {@link #createWebProfile}; call it after, so the section exists. */
-        public void setLoginGrant(ProfileName profileName, LoginGrant grant) {
-            grant.requestedScope().ifPresent(v -> setProfileKey(profileName, GRANT_REQUESTED_SCOPE_KEY, v));
-            grant.requestedResource().ifPresent(v -> setProfileKey(profileName, GRANT_REQUESTED_RESOURCE_KEY, v));
-            grant.scope().ifPresent(v -> setProfileKey(profileName, GRANT_SCOPE_KEY, v));
-            if (!grant.aud().isEmpty()) {
-                setProfileKey(profileName, GRANT_AUD_KEY, String.join(" ", grant.aud()));
-            }
-            setProfileKey(profileName, GRANT_AUTHORIZE_ENDPOINT_KEY, grant.authorizeEndpoint());
-            setProfileKey(profileName, GRANT_TOKEN_ENDPOINT_KEY, grant.tokenEndpoint());
-            grant.revokeEndpoint().ifPresent(v -> setProfileKey(profileName, GRANT_REVOKE_ENDPOINT_KEY, v));
         }
 
         public void setDefault(ProfileName src) {

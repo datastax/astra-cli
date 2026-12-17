@@ -1,5 +1,10 @@
 package com.dtsx.astra.cli.utils;
 
+import com.dtsx.astra.cli.core.exceptions.AstraCliException;
+import lombok.extern.slf4j.Slf4j;
+import lombok.val;
+import org.jetbrains.annotations.Nullable;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -11,28 +16,20 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import static com.dtsx.astra.cli.core.output.ExitCode.IO_ISSUE;
 
-import lombok.extern.slf4j.Slf4j;
-import lombok.val;
-import org.jetbrains.annotations.Nullable;
-
 /**
- * Talks to the token and revocation endpoints of the authorization server, so logout has one place
- * that sends the form requests and turns OAuth errors into messages the user can act on.
- * The endpoint URLs come from the server metadata saved with the profile; nothing is hardcoded.
+ * Talks to the revocation endpoint of the authorization server.
+ * The URL comes from the server metadata; nothing is hardcoded.
  */
 @Slf4j
 public class WebLoginClient {
 
-    private final String tokenUrl;
     private final @Nullable String revokeUrl;
     private final HttpClient client;
 
-    /** Both URLs come from the authorization server's metadata. {@code revokeUrl} is null when it does not advertise a revocation endpoint. */
-    public WebLoginClient(String tokenUrl, @Nullable String revokeUrl) {
-        this.tokenUrl = tokenUrl;
+    /** {@code revokeUrl} comes from the authorization server's metadata and is null when it does not advertise a revocation endpoint. */
+    public WebLoginClient(@Nullable String revokeUrl) {
         this.revokeUrl = revokeUrl;
         this.client = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
@@ -41,7 +38,7 @@ public class WebLoginClient {
     }
 
     /**
-     * Logs out on the server: revokes a refresh token (and with it the whole login) so it can no longer be used.
+     * Revokes a token on the server so it can no longer be used.
      *
      * @throws AstraCliException if the server advertises no revocation endpoint or does not answer with HTTP 200
      */
@@ -62,7 +59,7 @@ public class WebLoginClient {
             .map(e -> URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8) + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
             .collect(Collectors.joining("&"));
 
-        log.debug("WebLoginClient: POST {} grant_type={}", url, form.getOrDefault("grant_type", "n/a"));
+        log.debug("WebLoginClient: POST {}", url);
 
         val request = HttpRequest.newBuilder()
             .uri(URI.create(url))

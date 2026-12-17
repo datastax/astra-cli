@@ -47,7 +47,7 @@ public class WebLoginClientTest {
         });
         server.start();
         val base = "http://127.0.0.1:" + server.getAddress().getPort();
-        client = new WebLoginClient(base + "/v2/oauth/token", base + "/v2/oauth/revoke");
+        client = new WebLoginClient(base + "/v2/oauth/revoke");
     }
 
     @AfterEach
@@ -84,7 +84,7 @@ public class WebLoginClientTest {
     @Test
     void revoke_without_a_revocation_endpoint_is_reported_without_sending_anything() {
         val base = "http://127.0.0.1:" + server.getAddress().getPort();
-        val noRevoke = new WebLoginClient(base + "/v2/oauth/token", null);
+        val noRevoke = new WebLoginClient(null);
 
         assertThatThrownBy(() -> noRevoke.revoke("the-refresh-token", "astra-cli"))
             .isInstanceOf(AstraCliException.class)

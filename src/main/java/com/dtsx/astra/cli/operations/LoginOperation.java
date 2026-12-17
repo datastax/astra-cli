@@ -2,23 +2,21 @@ package com.dtsx.astra.cli.operations;
 
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.AstraConfig;
-import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
 import com.dtsx.astra.cli.utils.DatabaseUrlUtils;
-import com.dtsx.astra.cli.utils.JwtUtils;
+import com.dtsx.astra.cli.utils.JsonUtils;
 import com.dtsx.astra.cli.utils.WebLoginClient;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import lombok.Cleanup;
 import lombok.RequiredArgsConstructor;
 import lombok.val;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -41,10 +39,11 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
- * Logs the user in through the browser so the CLI gets a short-lived, renewable OAuth token instead of a static AstraCS token.
- * The result is a profile in the config file holding the token, its refresh token and the {@link LoginGrant} needed to renew and revoke it later.
+ * Logs the user in through the browser so the CLI gets a short-lived OAuth token instead of a static AstraCS token.
+ * The result is a profile in the config file holding the access token and, when the server issues them, its refresh token and expiry.
  * <p>
  * Uses the OAuth 2.0 Authorization Code flow with PKCE (RFC 7636, S256) and a loopback redirect (RFC 8252):
  *
@@ -105,6 +104,7 @@ public class LoginOperation implements Operation<LoginResult> {
 
     private final CliContext ctx;
     private final LoginRequest request;
+    private final Consumer<String> openBrowser;
 
     /**
      * What the user asked for with {@code astra login}. Everything here is a request; the choices made in the browser decide what is granted.
@@ -124,15 +124,7 @@ public class LoginOperation implements Operation<LoginResult> {
         Optional<String> resource,
         Optional<String> database,
         Optional<String> scope
-    ) {
-        public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault, Optional<String> resource, Optional<String> database) {
-            this(loginBaseUrl, profileName, setAsDefault, resource, database, Optional.empty());
-        }
-
-        public LoginRequest(Optional<String> loginBaseUrl, Optional<ProfileName> profileName, boolean setAsDefault) {
-            this(loginBaseUrl, profileName, setAsDefault, Optional.empty(), Optional.empty(), Optional.empty());
-        }
-    }
+    ) {}
 
     /** Outcome of {@link #execute()}. */
     public sealed interface LoginResult {}
@@ -161,11 +153,10 @@ public class LoginOperation implements Operation<LoginResult> {
             .map(s -> String.join(" ", s.trim().split("\\s+")))
             .filter(s -> !s.isEmpty());
 
-        val profileName = request.profileName().orElse(ProfileName.mkUnsafe("default"));
-        val existing = AstraConfig.readAstraConfigFile(ctx, null, true).lookupProfile(profileName);
-        if (existing.isPresent() && !existing.get().isSessionToken()) {
-            return new LoginError("Profile '" + profileName.unwrap() + "' holds an AstraCS token (ASTRA_DB_APPLICATION_TOKEN), which login does not overwrite. "
-                + "Use --name <other-profile> to log in under a different profile name.");
+        val profileName = request.profileName().orElse(ProfileName.DEFAULT);
+        val astraCsError = astraCsProfileError(AstraConfig.readAstraConfigFile(ctx, null, true), profileName);
+        if (astraCsError.isPresent()) {
+            return astraCsError.get();
         }
 
         val issuer = issuerUrl();
@@ -187,17 +178,9 @@ public class LoginOperation implements Operation<LoginResult> {
             " token_endpoint=", discovery.tokenEndpoint(),
             " revocation_endpoint=", discovery.revocationEndpoint() != null ? discovery.revocationEndpoint() : "<none>");
 
-        int port;
-        try {
-            port = findFreePort();
-        } catch (IOException e) {
-            return new LoginError("Could not find a free local port: " + e.getMessage());
-        }
-
         val codeVerifier = generateCodeVerifier();
         val codeChallenge = computeCodeChallenge(codeVerifier);
         val expectedState = randomUrlSafe(32);
-        val redirectUri = "http://127.0.0.1:" + port + CALLBACK_PATH;
 
         val callbackHolder = new AtomicReference<CallbackParams>();
         // The first callback's browser request stays open until the final outcome is known, then gets the matching page.
@@ -206,10 +189,12 @@ public class LoginOperation implements Operation<LoginResult> {
 
         HttpServer server;
         try {
-            server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+            // Port 0: the server picks a free port itself, so nothing can take it between choosing and binding.
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         } catch (IOException e) {
             return new LoginError("Could not start local callback server: " + e.getMessage());
         }
+        val redirectUri = "http://127.0.0.1:" + server.getAddress().getPort() + CALLBACK_PATH;
 
         server.createContext(CALLBACK_PATH, exchange -> {
             val params = parseQueryParams(Optional.ofNullable(exchange.getRequestURI().getRawQuery()).orElse(""));
@@ -277,7 +262,7 @@ public class LoginOperation implements Operation<LoginResult> {
             ctx.console().println("  " + authorizeUrl);
             ctx.console().println();
 
-            ctx.env().openUrl(authorizeUrl);
+            openBrowser.accept(authorizeUrl);
 
             if (!latch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 return new LoginCancelled();
@@ -326,54 +311,69 @@ public class LoginOperation implements Operation<LoginResult> {
             return new LoginError("No authorization code was received in the callback.");
         }
 
-        val exchange = doExchange(discovery.tokenEndpoint(), callback.code().get(), codeVerifier, redirectUri, resource);
-        if (exchange.error() != null) {
-            return new LoginError(exchange.error());
-        }
-        val token = AstraToken.mkUnsafe(exchange.accessToken());
-
-        val env = resource.map(DatabaseUrlUtils::environmentOf).orElse(AstraEnvironment.PROD);
+        // The profile is checked again because the browser step can take minutes, and the config is read before the code is spent
+        // so that the only thing left to fail after the tokens exist is the save below.
         val config = AstraConfig.readAstraConfigFile(ctx, null, true);
-        val expiresAt = exchange.expiresIn() != null ? Instant.now().plusSeconds(exchange.expiresIn()) : null;
-
-        val grant = new LoginGrant(
-            scope,
-            resource,
-            grantedScope(exchange.accessToken(), exchange.scope()),
-            JwtUtils.audiences(exchange.accessToken()),
-            discovery.authorizationEndpoint(),
-            discovery.tokenEndpoint(),
-            Optional.ofNullable(discovery.revocationEndpoint())
-        );
+        val astraCsError = astraCsProfileError(config, profileName);
+        if (astraCsError.isPresent()) {
+            return astraCsError.get();
+        }
 
         // Profiles that hold a copy of the login being replaced (the default one, see setDefault) would otherwise keep its old token.
         val copiesOfReplacedLogin = config.profilesSharingLogin(profileName).stream()
             .filter(name -> !name.equals(profileName))
             .toList();
 
+        val exchange = doExchange(discovery.tokenEndpoint(), callback.code().get(), codeVerifier, redirectUri, resource);
+        if (exchange.error() != null) {
+            return new LoginError(exchange.error());
+        }
+
         try {
+            val token = AstraToken.mkUnsafe(exchange.accessToken());
+            val env = resource.map(DatabaseUrlUtils::environmentOf).orElse(AstraEnvironment.PROD);
+            val expiresAt = exchange.expiresIn() != null ? Instant.now().plusSeconds(exchange.expiresIn()) : null;
+
             config.modify(modCtx -> {
                 modCtx.deleteProfile(profileName);
                 modCtx.createWebProfile(profileName, token, exchange.refreshToken(), expiresAt, env);
-                modCtx.setLoginGrant(profileName, grant);
                 copiesOfReplacedLogin.forEach(copy -> modCtx.copyProfile(profileName, copy));
                 if (request.setAsDefault()) {
                     modCtx.setDefault(profileName);
                 }
             });
+
+            return new LoginSuccess(profileName, request.setAsDefault(), scope, grantedScope(exchange.accessToken(), exchange.scope()));
         } catch (Exception e) {
-            val tokenToRevoke = exchange.refreshToken() != null ? exchange.refreshToken() : exchange.accessToken();
-            if (tokenToRevoke != null && discovery.revocationEndpoint() != null) {
-                try {
-                    new WebLoginClient(discovery.tokenEndpoint(), discovery.revocationEndpoint()).revoke(tokenToRevoke, CLIENT_ID);
-                } catch (Exception revokeEx) {
-                    ctx.log().debug("Failed to revoke token after local profile save failure: ", revokeEx.getMessage());
-                }
-            }
+            revokeAfterFailedSave(discovery, exchange);
             throw e;
         }
+    }
 
-        return new LoginSuccess(profileName, request.setAsDefault(), scope, grant.scope());
+    private Optional<LoginError> astraCsProfileError(AstraConfig config, ProfileName profileName) {
+        val existing = config.lookupProfile(profileName);
+
+        if (existing.isPresent() && !existing.get().isSessionToken()) {
+            return Optional.of(new LoginError("Profile '" + profileName.unwrap() + "' holds an AstraCS token (ASTRA_DB_APPLICATION_TOKEN), which login does not overwrite. "
+                + "Use --name <other-profile> to log in under a different profile name."));
+        }
+        return Optional.empty();
+    }
+
+    /** The server has issued a token that will not be saved, so revoke it, and say so when that is not possible. */
+    private void revokeAfterFailedSave(Discovery discovery, ExchangeOutcome exchange) {
+        val tokenToRevoke = exchange.refreshToken() != null ? exchange.refreshToken() : exchange.accessToken();
+
+        if (discovery.revocationEndpoint() == null) {
+            ctx.log().warn("The login profile could not be saved, and the login server does not advertise a revocation endpoint, so the token it issued stays valid until it expires.");
+            return;
+        }
+        try {
+            new WebLoginClient(discovery.revocationEndpoint()).revoke(tokenToRevoke, CLIENT_ID);
+        } catch (Exception revokeEx) {
+            ctx.log().warn("The login profile could not be saved, and the login server could not revoke the token it issued, so it stays valid until it expires.");
+            ctx.log().debug("Login: revoke after failed save: ", revokeEx.getMessage());
+        }
     }
 
     // -----------------------------------------------------------------------------------------
@@ -417,8 +417,32 @@ public class LoginOperation implements Operation<LoginResult> {
         return List.of(issuer + OAUTH_METADATA_PATH, issuer + OIDC_METADATA_PATH);
     }
 
+    /** {@code https}, except that plain {@code http} is accepted for a loopback host (RFC 8252 §8.3), which is how the tests run a fake server. */
+    private static void requireSecure(String what, String url) throws IOException {
+        final URI uri;
+        try {
+            uri = URI.create(url);
+        } catch (IllegalArgumentException e) {
+            throw new IOException(what + " is not a valid URL: " + url);
+        }
+        val scheme = uri.getScheme();
+        val loopback = List.of("127.0.0.1", "localhost", "[::1]").contains(uri.getHost());
+
+        if (!"https".equalsIgnoreCase(scheme) && !("http".equalsIgnoreCase(scheme) && loopback)) {
+            throw new IOException(what + " must use https: " + url);
+        }
+    }
+
+    private static void requireSecureSameOrigin(String what, String endpoint, String issuer) throws IOException {
+        requireSecure(what, endpoint);
+        if (!issuerFor(endpoint).equalsIgnoreCase(issuer)) {
+            throw new IOException(what + " " + endpoint + " is not on the issuer " + issuer + "; refusing to use it");
+        }
+    }
+
     private static Discovery fetchDiscovery(String issuer) throws IOException, InterruptedException {
-        val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+        requireSecure("the login URL", issuer);
+        @Cleanup val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
         val tried = new ArrayList<String>();
 
         for (val url : discoveryUrls(issuer)) {
@@ -447,7 +471,7 @@ public class LoginOperation implements Operation<LoginResult> {
     }
 
     private static Discovery parseDiscovery(String url, String issuer, String body) throws IOException {
-        val doc = new ObjectMapper().readTree(body);
+        val doc = JsonUtils.objectMapper().readTree(body);
         val discovery = new Discovery(
             doc.path("issuer").asText(""),
             doc.path("authorization_endpoint").asText(""),
@@ -459,6 +483,12 @@ public class LoginOperation implements Operation<LoginResult> {
         }
         if (!discovery.issuer().equals(issuer)) {
             throw new IOException("the metadata at " + url + " names the issuer " + discovery.issuer() + ", not " + issuer + "; refusing to use it");
+        }
+        // The code and the verifier are sent to these endpoints, so a server may not point them at another host or at plain http.
+        requireSecureSameOrigin("authorization_endpoint", discovery.authorizationEndpoint(), issuer);
+        requireSecureSameOrigin("token_endpoint", discovery.tokenEndpoint(), issuer);
+        if (discovery.revocationEndpoint() != null) {
+            requireSecureSameOrigin("revocation_endpoint", discovery.revocationEndpoint(), issuer);
         }
 
         boolean supportsS256 = false;
@@ -478,7 +508,7 @@ public class LoginOperation implements Operation<LoginResult> {
      */
     private Optional<String> probeAuthorize(String authorizeUrl) {
         try {
-            val httpClient = HttpClient.newBuilder()
+            @Cleanup val httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
@@ -487,9 +517,7 @@ public class LoginOperation implements Operation<LoginResult> {
                 .GET()
                 .build();
             val httpResp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
-            // The Location host shows which session-service/portal deployment the browser will be sent to.
-            ctx.log().debug("Login: authorize probe HTTP ", String.valueOf(httpResp.statusCode()),
-                " location=", httpResp.headers().firstValue("Location").orElse("<none>"));
+            ctx.log().debug("Login: authorize probe HTTP ", String.valueOf(httpResp.statusCode()));
             if (httpResp.statusCode() >= 300 && httpResp.statusCode() < 400) {
                 return Optional.empty();
             }
@@ -524,7 +552,7 @@ public class LoginOperation implements Operation<LoginResult> {
 
         ctx.log().debug("Login: POST ", tokenEndpoint, " grant_type=authorization_code resource=", resource.orElse("<none>"));
         try {
-            val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+            @Cleanup val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
             val httpReq = HttpRequest.newBuilder()
                 .uri(URI.create(tokenEndpoint))
                 .timeout(Duration.ofSeconds(15))
@@ -535,7 +563,7 @@ public class LoginOperation implements Operation<LoginResult> {
             val httpResp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
             ctx.log().debug("Login: token endpoint HTTP ", String.valueOf(httpResp.statusCode()));
 
-            val mapper = new ObjectMapper();
+            val mapper = JsonUtils.objectMapper();
             if (httpResp.statusCode() != 200) {
                 String detail = "HTTP " + httpResp.statusCode();
                 try {
@@ -591,7 +619,7 @@ public class LoginOperation implements Operation<LoginResult> {
                 ctx.log().debug("Login: access token is not a JWT, claims not inspected");
                 return;
             }
-            val claims = new ObjectMapper().readTree(Base64.getUrlDecoder().decode(parts[1]));
+            val claims = JsonUtils.objectMapper().readTree(Base64.getUrlDecoder().decode(parts[1]));
             ctx.log().debug("Login: token claims iss=", claims.path("iss").asText("<none>"),
                 " aud=", claims.path("aud").toString(),
                 " scope=", claims.path("scope").asText("<none>"),
@@ -607,7 +635,7 @@ public class LoginOperation implements Operation<LoginResult> {
         try {
             val parts = jwt.split("\\.");
             if (parts.length >= 2) {
-                val claims = new ObjectMapper().readTree(Base64.getUrlDecoder().decode(parts[1]));
+                val claims = JsonUtils.objectMapper().readTree(Base64.getUrlDecoder().decode(parts[1]));
                 for (val claim : List.of("scp", "scope")) {
                     val joined = new ArrayList<String>();
                     if (claims.path(claim).isArray()) {
@@ -707,13 +735,6 @@ public class LoginOperation implements Operation<LoginResult> {
 
     private static String enc(String s) {
         return URLEncoder.encode(s, StandardCharsets.UTF_8);
-    }
-
-    private static int findFreePort() throws IOException {
-        try (val socket = new ServerSocket(0)) {
-            socket.setReuseAddress(true);
-            return socket.getLocalPort();
-        }
     }
 
     private static Map<String, String> parseQueryParams(String rawQuery) {
