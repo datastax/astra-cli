@@ -78,9 +78,9 @@ public class AuthSwitchCmd extends AbstractOperationalCmd<SwitchResult> {
     protected OutputHuman executeHuman(Supplier<SwitchResult> result) {
         return switch (result.get()) {
             case AuthSwitchOperation.Switched s -> handleSwitched(s);
-            case AuthSwitchOperation.ProfileNotFound p -> handleProfileNotFound(p);
-            case AuthSwitchOperation.LoginCancelled c -> handleCancelled(c);
-            case AuthSwitchOperation.LoginFailed f -> handleFailed(f);
+            case AuthSwitchOperation.ProfileNotFound p -> throwProfileNotFound(p);
+            case AuthSwitchOperation.LoginCancelled c -> throwCancelled(c);
+            case AuthSwitchOperation.LoginFailed f -> throwFailed(f);
         };
     }
 
@@ -92,7 +92,7 @@ public class AuthSwitchCmd extends AbstractOperationalCmd<SwitchResult> {
         );
     }
 
-    private OutputHuman handleProfileNotFound(AuthSwitchOperation.ProfileNotFound p) {
+    private <T> T throwProfileNotFound(AuthSwitchOperation.ProfileNotFound p) {
         val name = p.profileName();
 
         throw new AstraCliException(PROFILE_NOT_FOUND, "@|bold,red Error: Profile '%s' does not exist.|@".formatted(name.unwrap()), List.of(
@@ -101,11 +101,11 @@ public class AuthSwitchCmd extends AbstractOperationalCmd<SwitchResult> {
         ));
     }
 
-    private OutputHuman handleCancelled(AuthSwitchOperation.LoginCancelled c) {
+    private <T> T throwCancelled(AuthSwitchOperation.LoginCancelled c) {
         throw new AstraCliException(EXECUTION_CANCELLED, "@|bold,yellow Login timed out or was cancelled.|@ Profile '%s' was not changed.".formatted(c.profileName().unwrap()));
     }
 
-    private OutputHuman handleFailed(AuthSwitchOperation.LoginFailed f) {
+    private <T> T throwFailed(AuthSwitchOperation.LoginFailed f) {
         throw new AstraCliException(ILLEGAL_OPERATION, "@|bold,red Login error:|@ " + f.message());
     }
 }

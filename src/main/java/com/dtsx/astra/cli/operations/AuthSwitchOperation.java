@@ -93,7 +93,7 @@ public class AuthSwitchOperation implements Operation<AuthSwitchOperation.Switch
             return new Switched(target, false);
         }
 
-        ctx.console().println("Token for profile '" + target.unwrap() + "' has expired; opening browser to log in.");
+        ctx.log().info("Token for profile '", target.unwrap(), "' has expired and could not be renewed; opening the browser to log in again.");
 
         // Ask for what the expired login asked for, unless --database says otherwise.
         val previous = config.lookupLoginGrant(target);
