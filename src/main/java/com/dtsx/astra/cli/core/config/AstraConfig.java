@@ -320,9 +320,10 @@ public class AstraConfig {
     }
 
     private static boolean isWebLogin(IniSection section) {
-        return section.lookupKey(TOKEN_EXPIRES_AT_KEY).isPresent()
-            || section.lookupKey(SESSION_TOKEN_KEY).isPresent()
-            || section.lookupKey(REFRESH_TOKEN_KEY).isPresent();
+        return section.lookupKey(TOKEN_KEY).isEmpty()
+            && (section.lookupKey(TOKEN_EXPIRES_AT_KEY).isPresent()
+                || section.lookupKey(SESSION_TOKEN_KEY).isPresent()
+                || section.lookupKey(REFRESH_TOKEN_KEY).isPresent());
     }
 
     /** What identifies a login: its refresh token, or its session token. */

@@ -83,9 +83,17 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
             ? "No profile in your .astrarc file holds an AstraCS token."
             : "Profiles in your .astrarc file that hold an AstraCS token:\n" + names.stream().map(n -> "  - " + ctx.highlight(n)).reduce((a, b) -> a + "\n" + b).orElseThrow();
 
+        val configFileOpt = (cachedConfig == null || cachedConfig.backingFile().equals(AstraConfig.resolveDefaultAstraConfigFile(ctx)))
+            ? ""
+            : " -cf " + cachedConfig.backingFile();
+
+        val usableName = names.stream().filter(n -> !n.equals(ProfileName.DEFAULT.unwrap())).findFirst(); // 'config use' rejects 'default'
+
         val hint = (names.isEmpty())
-            ? new Hint("Create a profile with an AstraCS token:", "${cli.name} config create <name> --token <token> [--env <env>]")
-            : new Hint("Use a profile with an AstraCS token:", "${cli.name} config use " + names.getFirst());
+            ? new Hint("Create a profile with an AstraCS token:", "${cli.name} config create <name> --token <token> [--env <env>]" + configFileOpt)
+            : (usableName.isPresent())
+                ? new Hint("Use a profile with an AstraCS token:", "${cli.name} config use " + usableName.get() + configFileOpt)
+                : new Hint("Use the profile with an AstraCS token:", originalArgs(), "--profile " + names.getFirst());
 
         throw new AstraCliException(ILLEGAL_OPERATION, """
           @|bold,red Error: '%s' needs an AstraCS token, but profile '%s' holds a short-lived login token (JWT).|@

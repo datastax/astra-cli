@@ -204,6 +204,20 @@ public class AstraConfigTest {
 
             assertThat(config.lookupWebLogin(ProfileName.mkUnsafe("work"))).isEmpty();
         }
+
+        @Test
+        @SneakyThrows
+        public void section_with_astracs_key_is_not_a_web_login() {
+            val path = ctx.get().path(".astrarc");
+            Files.writeString(path, """
+                [work]
+                ASTRA_SESSION_TOKEN=%s
+                ASTRA_DB_APPLICATION_TOKEN=%s
+                """.formatted(JWT, Fixtures.Token.unsafeUnwrap()));
+
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), path, false);
+            assertThat(config.profilesSharingLogin(ProfileName.mkUnsafe("work"))).isEmpty();
+        }
     }
 
     @Nested
