@@ -5,6 +5,7 @@ import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
+import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
@@ -16,6 +17,9 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
 
 import static com.dtsx.astra.cli.core.output.ExitCode.FILE_ISSUE;
 import static com.dtsx.astra.cli.core.output.ExitCode.PARSE_ISSUE;
@@ -65,6 +69,36 @@ public class AstraConfigTest {
 
             assertThat(profile.isSessionToken()).isFalse();
             assertThat(profile.token()).isEqualTo(Fixtures.Token);
+        }
+    }
+
+    @Nested
+    public class login_grant {
+        private static final String JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig";
+        private static final Instant EXPIRES_AT = Instant.ofEpochSecond(2_000_000_000L);
+
+        private static final AstraConfig.LoginGrant GRANT = new AstraConfig.LoginGrant(
+            Optional.of("db:read"),
+            Optional.of("https://db.apps.astra.datastax.com"),
+            Optional.of("db:read"),
+            List.of("https://db.apps.astra.datastax.com/other", "https://second.example"),
+            "https://auth.example/authorize",
+            "https://auth.example/token",
+            Optional.of("https://auth.example/revoke")
+        );
+
+        @Test
+        public void grant_keys_are_separate_from_the_token_keys() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            config.modify((c) -> {
+                c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), "refresh-a", EXPIRES_AT, AstraEnvironment.PROD);
+                c.setLoginGrant(ProfileName.mkUnsafe("work"), GRANT);
+            });
+
+            val section = config.lookupSection("work").orElseThrow();
+            assertThat(section.lookupKey(AstraConfig.SESSION_TOKEN_KEY)).hasValue(JWT);
+            assertThat(section.lookupKey(AstraConfig.GRANT_TOKEN_ENDPOINT_KEY)).hasValue("https://auth.example/token");
+            assertThat(section.lookupKey(AstraConfig.GRANT_AUD_KEY)).hasValue("https://db.apps.astra.datastax.com/other https://second.example");
         }
     }
 
