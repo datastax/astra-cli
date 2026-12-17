@@ -43,6 +43,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
+import static com.dtsx.astra.cli.core.config.WebLoginRefresher.CLIENT_ID;
+
 /**
  * Logs the user in through the browser so the CLI gets a short-lived OAuth token instead of a static AstraCS token.
  * The result is a profile in the config file holding the access token and, when the server issues them, its refresh token and expiry.
@@ -61,7 +63,6 @@ import java.util.function.Consumer;
 public class LoginOperation implements Operation<LoginResult> {
     private static final int TIMEOUT_SECONDS = 300;
     private static final String CALLBACK_PATH = "/callback";
-    private static final String CLIENT_ID = "astra-cli";
     private static final String OAUTH_METADATA_PATH = "/.well-known/oauth-authorization-server";
     private static final String OIDC_METADATA_PATH = "/.well-known/openid-configuration";
     private static final String DEFAULT_LOGIN_URL = "https://astra.datastax.com/v1/login";
