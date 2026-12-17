@@ -180,6 +180,46 @@ public class AstraConfigTest {
     }
 
     @Nested
+    public class locking {
+        private static final ProfileName FIRST = ProfileName.mkUnsafe("first");
+        private static final ProfileName SECOND = ProfileName.mkUnsafe("second");
+        private static final ProfileName THIRD = ProfileName.mkUnsafe("third");
+
+        private List<String> profileNamesOnDisk() {
+            return AstraConfig.readAstraConfigFile(ctx.get(), null, false).profiles().stream()
+                .map(p -> p.nameOrDefault().unwrap())
+                .toList();
+        }
+
+        @Test
+        public void a_stale_instance_keeps_changes_written_by_another_instance_since_it_was_read() {
+            val stale = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            stale.modify((c) -> c.createProfile(FIRST, Fixtures.Token, AstraEnvironment.PROD));
+
+            val other = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+            other.modify((c) -> c.createProfile(SECOND, Fixtures.Token, AstraEnvironment.PROD));
+
+            stale.modify((c) -> c.createProfile(THIRD, Fixtures.Token, AstraEnvironment.PROD));
+
+            assertThat(profileNamesOnDisk()).containsExactlyInAnyOrder("first", "second", "third");
+            assertThat(stale.profiles()).hasSize(3);
+        }
+
+        @Test
+        public void modify_inside_withLock_does_not_wait_for_the_lock_it_already_holds() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            val other = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+
+            config.withLock(() -> {
+                config.modify((c) -> c.createProfile(FIRST, Fixtures.Token, AstraEnvironment.PROD));
+                other.modify((c) -> c.createProfile(SECOND, Fixtures.Token, AstraEnvironment.PROD));
+            });
+
+            assertThat(profileNamesOnDisk()).containsExactlyInAnyOrder("first", "second");
+        }
+    }
+
+    @Nested
     public class errors {
         @Test
         public void default_file_not_found() {
