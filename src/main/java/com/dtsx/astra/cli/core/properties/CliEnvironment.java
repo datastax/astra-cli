@@ -10,6 +10,4 @@ public interface CliEnvironment {
     Platform platform();
 
     boolean isTty();
-
-    void openUrl(String url);
 }

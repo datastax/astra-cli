@@ -8,6 +8,6 @@ stderr: Profiles in your .astrarc file that hold an AstraCS token:
 stderr: - 'prod'
 stderr: - 'staging'
 stderr: 
-stderr: # Switch to a profile with an AstraCS token:
-stderr: $ astra auth-switch --profile prod
+stderr: # Use a profile with an AstraCS token:
+stderr: $ astra config use prod
 ---- end ----

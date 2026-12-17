@@ -162,6 +162,24 @@ public class AstraConfigTest {
     }
 
     @Nested
+    public class web_login_profile {
+        private static final String JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig";
+        private static final Instant EXPIRES_AT = Instant.ofEpochSecond(2_000_000_000L);
+
+        @Test
+        public void stores_the_session_token_with_its_refresh_token_and_expiry() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), "refresh-a", EXPIRES_AT, AstraEnvironment.PROD));
+
+            val section = config.lookupSection("work").orElseThrow();
+            assertThat(section.lookupKey(AstraConfig.SESSION_TOKEN_KEY)).hasValue(JWT);
+            assertThat(section.lookupKey(AstraConfig.REFRESH_TOKEN_KEY)).hasValue("refresh-a");
+            assertThat(section.lookupKey(AstraConfig.TOKEN_EXPIRES_AT_KEY)).hasValue("2000000000");
+            assertThat(section.lookupKey(AstraConfig.TOKEN_KEY)).isEmpty();
+        }
+    }
+
+    @Nested
     public class errors {
         @Test
         public void default_file_not_found() {

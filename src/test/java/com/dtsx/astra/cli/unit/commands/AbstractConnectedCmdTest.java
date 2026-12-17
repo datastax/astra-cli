@@ -99,12 +99,10 @@ public class AbstractConnectedCmdTest {
 
             @Property
             public void loads_env_var_controlled_profile_from_custom_file(@ForAll Profile profile) {
-                assumeThat(profile.name().isPresent()).isTrue();
-                assumeThat(!profile.env().isLocal() || !profile.env().getEndPoint().contains("\n")).isTrue();
                 ctx.modify(c -> c.withProperties(new CliPropertiesImpl() {
                     @Override
                     public String useProfile() {
-                        return profile.name().get().unwrap();
+                        return profile.name().orElseThrow().unwrap();
                     }
                 }));
                 test_loading_profile_from_custom_file(profile, "not/a.json", Optional.empty());
@@ -112,7 +110,6 @@ public class AbstractConnectedCmdTest {
 
             private void test_loading_profile_from_custom_file(Profile profile, String rcFilePathStr, Optional<ProfileName> argsProfile) {
                 assumeThat(profile.isReconstructedFromCreds()).isFalse();
-                assumeThat(!profile.env().isLocal() || !profile.env().getEndPoint().contains("\n")).isTrue();
 
                 val rcFilePath = initRcFile(rcFilePathStr, profile);
 
@@ -207,7 +204,7 @@ public class AbstractConnectedCmdTest {
         public void astracs_profile_is_not_checked_for_expiry() {
             val cfgPath = AstraConfig.resolveDefaultAstraConfigFile(ctx.get());
             Files.createDirectories(cfgPath.getParent());
-            Files.writeString(cfgPath, "[default]\nASTRA_DB_APPLICATION_TOKEN=" + EXPIRED_JWT + "\n");
+            Files.writeString(cfgPath, "[default]\nASTRA_DB_APPLICATION_TOKEN=" + Fixtures.Token.unsafeUnwrap() + "\n");
 
             assertThat(mkCmdWithOpts(new ConnectionOptions()).profile().isSessionToken()).isFalse();
         }

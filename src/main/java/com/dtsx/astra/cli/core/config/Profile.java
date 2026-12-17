@@ -4,7 +4,6 @@ import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import lombok.ToString;
 
 import java.util.Optional;
@@ -13,7 +12,7 @@ import java.util.Optional;
 @ToString
 @EqualsAndHashCode
 public class Profile {
-    /** SESSION: browser-login JWT ({@code ASTRA_SESSION_TOKEN}). ASTRA_CS: AstraCS token ({@code ASTRA_DB_APPLICATION_TOKEN}). */
+    // SESSION: browser-login JWT (ASTRA_SESSION_TOKEN). ASTRA_CS: AstraCS token (ASTRA_DB_APPLICATION_TOKEN).
     public enum TokenKind { SESSION, ASTRA_CS }
 
     private final Optional<ProfileName> name;
