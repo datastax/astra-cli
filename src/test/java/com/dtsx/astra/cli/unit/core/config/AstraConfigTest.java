@@ -28,6 +28,47 @@ public class AstraConfigTest {
     private TestCliContext ctx;
 
     @Nested
+    public class session_token {
+        private static final String JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig";
+
+        @Test
+        @SneakyThrows
+        public void session_key_alone_is_a_session_profile() {
+            val path = ctx.get().path(".astrarc");
+            Files.writeString(path, "[work]\nASTRA_SESSION_TOKEN=" + JWT + "\n");
+
+            val profile = AstraConfig.readAstraConfigFile(ctx.get(), path, false).lookupProfile(ProfileName.mkUnsafe("work")).orElseThrow();
+
+            assertThat(profile.isSessionToken()).isTrue();
+            assertThat(profile.token().unsafeUnwrap()).isEqualTo(JWT);
+        }
+
+        @Test
+        @SneakyThrows
+        public void app_key_alone_is_an_astracs_profile() {
+            val path = ctx.get().path(".astrarc");
+            Files.writeString(path, "[work]\nASTRA_DB_APPLICATION_TOKEN=" + Fixtures.Token.unsafeUnwrap() + "\n");
+
+            val profile = AstraConfig.readAstraConfigFile(ctx.get(), path, false).lookupProfile(ProfileName.mkUnsafe("work")).orElseThrow();
+
+            assertThat(profile.isSessionToken()).isFalse();
+            assertThat(profile.token()).isEqualTo(Fixtures.Token);
+        }
+
+        @Test
+        @SneakyThrows
+        public void app_key_wins_when_both_keys_are_present() {
+            val path = ctx.get().path(".astrarc");
+            Files.writeString(path, "[work]\nASTRA_DB_APPLICATION_TOKEN=" + Fixtures.Token.unsafeUnwrap() + "\nASTRA_SESSION_TOKEN=" + JWT + "\n");
+
+            val profile = AstraConfig.readAstraConfigFile(ctx.get(), path, false).lookupProfile(ProfileName.mkUnsafe("work")).orElseThrow();
+
+            assertThat(profile.isSessionToken()).isFalse();
+            assertThat(profile.token()).isEqualTo(Fixtures.Token);
+        }
+    }
+
+    @Nested
     public class errors {
         @Test
         public void default_file_not_found() {
@@ -74,6 +115,7 @@ public class AstraConfigTest {
                 .hasMessageContaining("default")
                 .hasMessageContaining("Missing required key")
                 .hasMessageContaining("ASTRA_DB_APPLICATION_TOKEN")
+                .hasMessageContaining("ASTRA_SESSION_TOKEN")
                 .satisfies(ex -> assertThat(ex.code()).isEqualTo(PARSE_ISSUE));
         }
 

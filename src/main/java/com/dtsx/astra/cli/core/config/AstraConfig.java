@@ -36,6 +36,7 @@ import static com.dtsx.astra.sdk.utils.AstraEnvironment.PROD;
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 public class AstraConfig {
     public static final String TOKEN_KEY = "ASTRA_DB_APPLICATION_TOKEN";
+    public static final String SESSION_TOKEN_KEY = "ASTRA_SESSION_TOKEN";
     public static final String ENV_KEY = "ASTRA_ENV";
     public static final String LOCAL_ENDPOINT_KEY = "ASTRA_LOCAL_ENDPOINT";
 
@@ -106,22 +107,26 @@ public class AstraConfig {
                 new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing profile name: " + msg), configFile)
             );
 
-        val tokenStr = section.lookupKey(TOKEN_KEY)
+        val useAppToken = section.lookupKey(TOKEN_KEY).isPresent();
+
+        val tokenStr = section.lookupKey(useAppToken ? TOKEN_KEY : SESSION_TOKEN_KEY)
             .orElseThrow(() ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@"), configFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@ or @'!" + SESSION_TOKEN_KEY + "!@"), configFile)
             );
 
-        val token = AstraToken.parse(tokenStr)
-            .getRight(msg ->
+        // a session token is a JWT, which AstraToken.parse rejects (it only accepts AstraCS: tokens)
+        val token = (useAppToken)
+            ? AstraToken.parse(tokenStr).getRight(msg ->
                 new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing @'!" + TOKEN_KEY + "!@: " + msg), configFile)
-            );
+            )
+            : AstraToken.mkUnsafe(tokenStr);
 
         val env = lookupEnvironment(section)
             .getRight(msg ->
                 new AstraConfigFileException(invalidProfileMsg(section.name(), msg), configFile)
             );
 
-        return new Profile(Optional.of(profileName), token, env);
+        return new Profile(Optional.of(profileName), token, env, useAppToken ? Profile.TokenKind.ASTRA_CS : Profile.TokenKind.SESSION);
     }
 
     private static String invalidProfileMsg(String profileName, String issue) {

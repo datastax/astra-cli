@@ -17,11 +17,13 @@ import org.jetbrains.annotations.MustBeInvokedByOverriders;
 import org.jetbrains.annotations.Nullable;
 import picocli.CommandLine.ArgGroup;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
 import static com.dtsx.astra.cli.core.output.ExitCode.PARSE_ISSUE;
 import static com.dtsx.astra.cli.core.output.ExitCode.PROFILE_NOT_FOUND;
 
@@ -30,6 +32,7 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
     private ConnectionOptions $connOpts = ConnectionOptions.EMPTY;
 
     private @Nullable ProfileContext cachedProfileCacheContext;
+    private @Nullable AstraConfig cachedConfig;
 
     public sealed interface ProfileSource {
         record Forced(Profile profile) implements ProfileSource {}
@@ -45,9 +48,68 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
         super.prelude();
         $connOpts = mergeConnectionOptions();
 
+        failIfAstraCsTokenRequired();
+
         if (!ctx.properties().disableBetaWarnings() && profile().env().isLocal()) {
             ctx.log().warn("Local environments are still in beta and may change without notice.");
         }
+    }
+
+    protected boolean requiresAstraCsToken() {
+        return false;
+    }
+
+    private void failIfAstraCsTokenRequired() {
+        if (!requiresAstraCsToken() || !profile().isSessionToken()) {
+            return;
+        }
+
+        val names = astraCsProfileNames();
+
+        val profilesMsg = (names.isEmpty())
+            ? "No profile in your .astrarc file holds an AstraCS token."
+            : "Profiles in your .astrarc file that hold an AstraCS token:\n" + names.stream().map(n -> "  - " + ctx.highlight(n)).reduce((a, b) -> a + "\n" + b).orElseThrow();
+
+        val configFileOpt = (cachedConfig == null || cachedConfig.backingFile().equals(AstraConfig.resolveDefaultAstraConfigFile(ctx)))
+            ? ""
+            : " -cf " + cachedConfig.backingFile();
+
+        val usableName = names.stream().filter(n -> !n.equals(ProfileName.DEFAULT.unwrap())).findFirst(); // 'config use' rejects 'default'
+
+        val hint = (names.isEmpty())
+            ? new Hint("Create a profile with an AstraCS token:", "${cli.name} config create <name> --token <token> [--env <env>]" + configFileOpt)
+            : (usableName.isPresent())
+                ? new Hint("Use a profile with an AstraCS token:", "${cli.name} config use " + usableName.get() + configFileOpt)
+                : new Hint("Use the profile with an AstraCS token:", originalArgs(), "--profile " + names.getFirst());
+
+        throw new AstraCliException(ILLEGAL_OPERATION, """
+          @|bold,red Error: '%s' needs an AstraCS token, but profile '%s' holds a short-lived login token (JWT).|@
+
+          %s
+        """.formatted(
+            spec.qualifiedName(" "),
+            profile().nameOrDefault().unwrap(),
+            profilesMsg
+        ), List.of(hint));
+    }
+
+    private List<String> astraCsProfileNames() {
+        var config = cachedConfig;
+
+        if (config == null) { // only for a forced profile, which does not read a config file
+            val path = AstraConfig.resolveDefaultAstraConfigFile(ctx);
+
+            if (!Files.exists(path)) {
+                return List.of();
+            }
+
+            config = AstraConfig.readAstraConfigFile(ctx, path, false);
+        }
+
+        return config.profiles().stream()
+            .filter(p -> p.tokenKind() == Profile.TokenKind.ASTRA_CS)
+            .map(p -> p.nameOrDefault().unwrap())
+            .toList();
     }
 
     private ConnectionOptions mergeConnectionOptions() {
@@ -127,6 +189,7 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
 
     private ProfileContext mkProfileContextFromConfigFile(ProfileSource source, @Nullable Path path, ProfileName targetProfileName) {
         val config = AstraConfig.readAstraConfigFile(ctx, path, false);
+        cachedConfig = config;
 
         val profile = resolveProfileFromConfig(config, targetProfileName);
         val mirrors = resolveMirrorProfiles(config, profile);

@@ -1,0 +1,9 @@
+---- meta ----
+command: astra token get -o json
+exit_code: 0
+---- output ----
+stdout: {
+stdout:   "code" : "OK",
+stdout:   "data" : "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJvYXV0aC11c2VyIn0.c2lnbmF0dXJl"
+stdout: }
+---- end ----

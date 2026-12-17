@@ -1,0 +1,14 @@
+---- meta ----
+command: astra config list -o json
+exit_code: 0
+---- output ----
+stdout: {
+stdout:   "code" : "OK",
+stdout:   "data" : [ {
+stdout:     "isUsedAsDefault" : false,
+stdout:     "name" : "prod",
+stdout:     "env" : "DEV",
+stdout:     "token" : "AstraCS:fakefakefakefakefakefake:fakefakefakefakefakefakefakefakefakefakefakefakefakefakefakefake"
+stdout:   } ]
+stdout: }
+---- end ----

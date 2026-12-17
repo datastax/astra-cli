@@ -1,0 +1,8 @@
+---- meta ----
+command: astra dotenv print -k ASTRA_DB_ID --db two_regions_db
+exit_code: 0
+---- output ----
+stderr: [WARNING] astra dotenv commands are still in beta and may change without notice.
+stdout: # Created by Astra CLI
+stdout: ASTRA_DB_ID=822b0fff-6a73-4322-a8ec-09832b075287
+---- end ----

@@ -98,6 +98,11 @@ public abstract class AbstractDsbulkExecWithCoreOptsCmd extends AbstractDsbulkEx
     public DbRef $dbRef;
 
     @Override
+    protected boolean requiresAstraCsToken() {
+        return true;
+    }
+
+    @Override
     @MustBeInvokedByOverriders
     protected void prelude() {
         super.prelude();
