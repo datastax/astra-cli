@@ -36,6 +36,7 @@ import static com.dtsx.astra.sdk.utils.AstraEnvironment.PROD;
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 public class AstraConfig {
     public static final String TOKEN_KEY = "ASTRA_DB_APPLICATION_TOKEN";
+    public static final String SESSION_TOKEN_KEY = "ASTRA_SESSION_TOKEN";
     public static final String ENV_KEY = "ASTRA_ENV";
     public static final String LOCAL_ENDPOINT_KEY = "ASTRA_LOCAL_ENDPOINT";
 
@@ -100,28 +101,42 @@ public class AstraConfig {
         return path;
     }
 
-    private static Profile mkProfileFromSection(IniSection section, Path configFile) {
+    private Profile mkProfileFromSection(IniSection section) {
         val profileName = ProfileName.parse(section.name())
             .getRight(msg ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing profile name: " + msg), configFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing profile name: " + msg), backingFile)
             );
 
-        val tokenStr = section.lookupKey(TOKEN_KEY)
-            .orElseThrow(() ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@"), configFile)
-            );
+        val appToken = section.lookupKey(TOKEN_KEY);
+        val hasSessionToken = section.lookupKey(SESSION_TOKEN_KEY).isPresent();
+
+        if (appToken.isEmpty() && !hasSessionToken) {
+            throw new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@ or @'!" + SESSION_TOKEN_KEY + "!@"), backingFile);
+        }
+
+        val useAppToken = appToken.isPresent();
+        val keyName = useAppToken ? TOKEN_KEY : SESSION_TOKEN_KEY;
+        val tokenStr = useAppToken ? appToken.get() : resolveSessionToken(section);
 
         val token = AstraToken.parse(tokenStr)
             .getRight(msg ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing @'!" + TOKEN_KEY + "!@: " + msg), configFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing @'!" + keyName + "!@: " + msg), backingFile)
             );
 
         val env = lookupEnvironment(section)
             .getRight(msg ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), msg), configFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), msg), backingFile)
             );
 
-        return new Profile(Optional.of(profileName), token, env);
+        return new Profile(Optional.of(profileName), token, env, useAppToken ? Profile.TokenKind.ASTRA_CS : Profile.TokenKind.SESSION);
+    }
+
+    /** The session token stored inline in the profile section. */
+    private String resolveSessionToken(IniSection section) {
+        return section.lookupKey(SESSION_TOKEN_KEY)
+            .orElseThrow(() ->
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + SESSION_TOKEN_KEY + "!@"), backingFile)
+            );
     }
 
     private static String invalidProfileMsg(String profileName, String issue) {
@@ -161,7 +176,7 @@ public class AstraConfig {
     public List<Profile> profiles() {
         if (cachedProfiles == null) {
             cachedProfiles = backingIniFile.getSections().stream()
-                .map(section -> mkProfileFromSection(section, backingFile))
+                .map(this::mkProfileFromSection)
                 .toList();
         }
         return cachedProfiles;
@@ -218,6 +233,7 @@ public class AstraConfig {
             tempFile = Files.createTempFile(".astrarc_tmp", null);
             newIni.writeToFile(tempFile);
             FileUtils.atomicMove(tempFile, backingFile);
+            FileUtils.setOwnerReadWrite(backingFile);
             tempFile = null;
         } catch (IOException e) {
             throw new AstraConfigFileException("Error writing config file: " + e.getMessage(), backingFile);
