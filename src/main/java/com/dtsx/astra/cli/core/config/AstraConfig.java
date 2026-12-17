@@ -1,27 +1,11 @@
 package com.dtsx.astra.cli.core.config;
 
-import com.dtsx.astra.cli.commands.AbstractConnectedCmd.ProfileSource;
-import com.dtsx.astra.cli.core.CliContext;
-import com.dtsx.astra.cli.core.completions.ProfileLinkedCompletionsCache;
-import com.dtsx.astra.cli.core.datatypes.Either;
-import com.dtsx.astra.cli.core.exceptions.AstraCliException;
-import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
-import com.dtsx.astra.cli.core.models.AstraToken;
-import com.dtsx.astra.cli.core.output.Hint;
-import com.dtsx.astra.cli.core.parsers.ini.IniFile;
-import com.dtsx.astra.cli.core.parsers.ini.IniParseException;
-import com.dtsx.astra.cli.core.parsers.ini.ast.IniKVPair;
-import com.dtsx.astra.cli.core.parsers.ini.ast.IniSection;
-import com.dtsx.astra.cli.utils.FileUtils;
-import com.dtsx.astra.sdk.utils.AstraEnvironment;
-import lombok.*;
-import org.apache.commons.io.file.PathUtils;
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
-
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,11 +13,35 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 
+import org.apache.commons.io.file.PathUtils;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import com.dtsx.astra.cli.commands.AbstractConnectedCmd.ProfileSource;
+import com.dtsx.astra.cli.core.CliContext;
+import com.dtsx.astra.cli.core.completions.ProfileLinkedCompletionsCache;
 import static com.dtsx.astra.cli.core.config.ProfileName.DEFAULT;
+import com.dtsx.astra.cli.core.datatypes.Either;
+import com.dtsx.astra.cli.core.exceptions.AstraCliException;
+import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
+import com.dtsx.astra.cli.core.models.AstraToken;
 import static com.dtsx.astra.cli.core.output.ExitCode.FILE_ISSUE;
+import com.dtsx.astra.cli.core.output.Hint;
+import com.dtsx.astra.cli.core.parsers.ini.IniFile;
+import com.dtsx.astra.cli.core.parsers.ini.IniParseException;
+import com.dtsx.astra.cli.core.parsers.ini.ast.IniKVPair;
+import com.dtsx.astra.cli.core.parsers.ini.ast.IniSection;
+import com.dtsx.astra.cli.utils.FileUtils;
 import static com.dtsx.astra.cli.utils.StringUtils.trimIndent;
+import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import static com.dtsx.astra.sdk.utils.AstraEnvironment.LOCAL_NAME;
 import static com.dtsx.astra.sdk.utils.AstraEnvironment.PROD;
+
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NonNull;
+import lombok.RequiredArgsConstructor;
+import lombok.val;
 
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 public class AstraConfig {
@@ -243,6 +251,27 @@ public class AstraConfig {
             .findFirst();
     }
 
+    /** What is needed to renew the access token of a profile that was created by a browser login. */
+    public record WebLogin(Instant expiresAt, String refreshToken) {
+        @Override
+        public String toString() {
+            return "WebLogin[expiresAt=" + expiresAt + ", refreshToken=<hidden>]";
+        }
+    }
+
+    public Optional<WebLogin> lookupWebLogin(ProfileName profileName) {
+        return lookupSection(profileName.unwrap())
+            .flatMap((section) -> {
+                val expiresAt = section.lookupKey(TOKEN_EXPIRES_AT_KEY).flatMap(AstraConfig::parseEpochSeconds);
+                val refreshToken = section.lookupKey(REFRESH_TOKEN_KEY).filter(r -> !r.isBlank());
+
+                if (expiresAt.isEmpty() || refreshToken.isEmpty()) {
+                    return Optional.empty();
+                }
+                return Optional.of(new WebLogin(expiresAt.get(), refreshToken.get()));
+            });
+    }
+
     /**
      * What a browser login asked for and what the authorization server granted, kept apart from the tokens so the token
      * storage can change without touching it. {@code aud} is what the server returned, which need not equal {@code requestedResource}.
@@ -256,6 +285,28 @@ public class AstraConfig {
         String tokenEndpoint,
         Optional<String> revokeEndpoint
     ) {}
+
+    /** Empty for profiles saved before the grant was recorded, or that were not created by a browser login. */
+    public Optional<LoginGrant> lookupLoginGrant(ProfileName profileName) {
+        return lookupSection(profileName.unwrap()).flatMap((section) -> {
+            val authorizeEndpoint = section.lookupKey(GRANT_AUTHORIZE_ENDPOINT_KEY).filter(v -> !v.isBlank());
+            val tokenEndpoint = section.lookupKey(GRANT_TOKEN_ENDPOINT_KEY).filter(v -> !v.isBlank());
+
+            if (authorizeEndpoint.isEmpty() || tokenEndpoint.isEmpty()) {
+                return Optional.empty();
+            }
+
+            return Optional.of(new LoginGrant(
+                section.lookupKey(GRANT_REQUESTED_SCOPE_KEY).filter(v -> !v.isBlank()),
+                section.lookupKey(GRANT_REQUESTED_RESOURCE_KEY).filter(v -> !v.isBlank()),
+                section.lookupKey(GRANT_SCOPE_KEY).filter(v -> !v.isBlank()),
+                section.lookupKey(GRANT_AUD_KEY).filter(v -> !v.isBlank()).map(v -> List.of(v.trim().split("\\s+"))).orElse(List.of()),
+                authorizeEndpoint.get(),
+                tokenEndpoint.get(),
+                section.lookupKey(GRANT_REVOKE_ENDPOINT_KEY).filter(v -> !v.isBlank())
+            ));
+        });
+    }
 
     /**
      * Every browser-login profile that holds the same login as {@code profileName}, itself included, since
@@ -287,6 +338,27 @@ public class AstraConfig {
         return section.lookupKey(REFRESH_TOKEN_KEY).filter(r -> !r.isBlank())
             .or(() -> section.lookupKey(SESSION_TOKEN_KEY))
             .orElse("");
+    }
+
+    private static Optional<Instant> parseEpochSeconds(String raw) {
+        try {
+            return Optional.of(Instant.ofEpochSecond(Long.parseLong(raw.trim())));
+        } catch (NumberFormatException | DateTimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** Re-reads the config file, for when another CLI process may have changed it since it was first read. */
+    public void reload() {
+        try {
+            backingIniFile = IniFile.readFile(backingFile);
+            cachedProfiles = null;
+            profiles(); // validate eagerly, like readAstraConfigFile
+        } catch (IniParseException e) {
+            throw new AstraConfigFileException(e.getMessage(), backingFile);
+        } catch (IOException e) {
+            throw new AstraConfigFileException("Error opening config file: " + e.getMessage(), backingFile);
+        }
     }
 
     public void modify(Consumer<ProfileModificationCtx> consumer) {
@@ -347,6 +419,35 @@ public class AstraConfig {
                         put(ENV_KEY, env.name());
                     }
                 }});
+            });
+        }
+
+        /**
+         * Updates the access token, refresh token, and expiry for all profiles sharing {@code oldRefreshToken}.
+         */
+        public void rotateWebTokens(String oldRefreshToken, AstraToken newAccessToken, String newRefreshToken, Instant newExpiresAt) {
+            iniTransforms.add(ini -> {
+                val nodes = ini.nodes();
+
+                for (int i = 0; i < nodes.size(); i++) {
+                    if (!(nodes.get(i) instanceof IniSection section)) {
+                        continue;
+                    }
+
+                    val stored = section.lookupKey(REFRESH_TOKEN_KEY).orElse(null);
+
+                    if (stored == null || !MessageDigest.isEqual(stored.getBytes(StandardCharsets.UTF_8), oldRefreshToken.getBytes(StandardCharsets.UTF_8))) {
+                        continue;
+                    }
+
+                    val pairs = new ArrayList<>(section.pairs().stream()
+                        .filter(p -> !p.key().equals(SESSION_TOKEN_KEY) && !p.key().equals(REFRESH_TOKEN_KEY) && !p.key().equals(TOKEN_EXPIRES_AT_KEY))
+                        .toList());
+                    pairs.add(new IniKVPair(List.of(), SESSION_TOKEN_KEY, newAccessToken.unsafeUnwrap()));
+                    pairs.add(new IniKVPair(List.of(), REFRESH_TOKEN_KEY, newRefreshToken));
+                    pairs.add(new IniKVPair(List.of(), TOKEN_EXPIRES_AT_KEY, String.valueOf(newExpiresAt.getEpochSecond())));
+                    nodes.set(i, new IniSection(section.name(), pairs));
+                }
             });
         }
 
@@ -421,7 +522,9 @@ public class AstraConfig {
         }
 
         public void deleteProfile(ProfileName profileName) {
-            iniTransforms.add(ini -> ini.deleteSection(profileName.unwrap()));
+            iniTransforms.add(ini -> {
+                ini.deleteSection(profileName.unwrap());
+            });
 
             cacheOps.add(() ->
                 ProfileLinkedCompletionsCache.pathForProfile(ctx, mkSource(profileName)).ifPresent(path -> {

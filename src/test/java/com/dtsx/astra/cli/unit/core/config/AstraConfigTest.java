@@ -73,6 +73,32 @@ public class AstraConfigTest {
     }
 
     @Nested
+    public class rotating_web_tokens {
+        private static final String OLD_JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.old";
+        private static final String NEW_JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMiJ9.new";
+        private static final Instant EXPIRES_AT = Instant.ofEpochSecond(2_000_000_000L);
+
+        @Test
+        public void only_sections_holding_the_rotated_refresh_token_are_updated() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            config.modify((c) -> {
+                c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(OLD_JWT), "refresh-a", EXPIRES_AT, AstraEnvironment.PROD);
+                c.setDefault(ProfileName.mkUnsafe("work"));
+                c.createWebProfile(ProfileName.mkUnsafe("older"), AstraToken.mkUnsafe(OLD_JWT), "refresh-b", EXPIRES_AT, AstraEnvironment.PROD);
+            });
+
+            config.modify((c) -> c.rotateWebTokens("refresh-a", AstraToken.mkUnsafe(NEW_JWT), "refresh-a2", EXPIRES_AT));
+
+            for (val name : new String[] { "work", "default" }) {
+                assertThat(config.lookupSection(name).flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(NEW_JWT);
+                assertThat(config.lookupSection(name).flatMap(s -> s.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))).hasValue("refresh-a2");
+            }
+            assertThat(config.lookupSection("older").flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(OLD_JWT);
+            assertThat(config.lookupSection("older").flatMap(s -> s.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))).hasValue("refresh-b");
+        }
+    }
+
+    @Nested
     public class login_grant {
         private static final String JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig";
         private static final Instant EXPIRES_AT = Instant.ofEpochSecond(2_000_000_000L);
@@ -88,6 +114,17 @@ public class AstraConfigTest {
         );
 
         @Test
+        public void grant_round_trips_through_the_profile_section() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            config.modify((c) -> {
+                c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), "refresh-a", EXPIRES_AT, AstraEnvironment.PROD);
+                c.setLoginGrant(ProfileName.mkUnsafe("work"), GRANT);
+            });
+
+            assertThat(config.lookupLoginGrant(ProfileName.mkUnsafe("work"))).hasValue(GRANT);
+        }
+
+        @Test
         public void grant_keys_are_separate_from_the_token_keys() {
             val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
             config.modify((c) -> {
@@ -99,6 +136,28 @@ public class AstraConfigTest {
             assertThat(section.lookupKey(AstraConfig.SESSION_TOKEN_KEY)).hasValue(JWT);
             assertThat(section.lookupKey(AstraConfig.GRANT_TOKEN_ENDPOINT_KEY)).hasValue("https://auth.example/token");
             assertThat(section.lookupKey(AstraConfig.GRANT_AUD_KEY)).hasValue("https://db.apps.astra.datastax.com/other https://second.example");
+        }
+
+        @Test
+        public void profile_without_grant_keys_still_loads_and_has_no_grant() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), "refresh-a", EXPIRES_AT, AstraEnvironment.PROD));
+
+            assertThat(config.lookupProfile(ProfileName.mkUnsafe("work"))).isPresent();
+            assertThat(config.lookupLoginGrant(ProfileName.mkUnsafe("work"))).isEmpty();
+        }
+
+        @Test
+        public void rotating_tokens_keeps_the_grant() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            config.modify((c) -> {
+                c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), "refresh-a", EXPIRES_AT, AstraEnvironment.PROD);
+                c.setLoginGrant(ProfileName.mkUnsafe("work"), GRANT);
+            });
+
+            config.modify((c) -> c.rotateWebTokens("refresh-a", AstraToken.mkUnsafe(JWT + "2"), "refresh-a2", EXPIRES_AT));
+
+            assertThat(config.lookupLoginGrant(ProfileName.mkUnsafe("work"))).hasValue(GRANT);
         }
     }
 

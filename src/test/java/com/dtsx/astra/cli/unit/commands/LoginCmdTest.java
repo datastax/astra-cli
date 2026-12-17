@@ -1133,6 +1133,9 @@ public class LoginCmdTest {
                 assertThat(result).isInstanceOf(LoginOperation.LoginSuccess.class);
 
                 val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+                val webLogin = config.lookupWebLogin(ProfileName.mkUnsafe("web-login-profile"));
+                assertThat(webLogin).isPresent();
+                assertThat(webLogin.get().refreshToken()).isEqualTo("refresh-token-xyz");
 
                 val section = config.lookupSection("web-login-profile").orElseThrow();
                 assertThat(section.lookupKey(AstraConfig.SESSION_TOKEN_KEY)).hasValue(JWT);
@@ -1500,6 +1503,43 @@ public class LoginCmdTest {
             assertThat(section.lookupKey(AstraConfig.GRANT_AUTHORIZE_ENDPOINT_KEY)).hasValue(base + "/v2/oauth/authorize");
             assertThat(section.lookupKey(AstraConfig.GRANT_TOKEN_ENDPOINT_KEY)).hasValue(base + "/v2/oauth/token");
             assertThat(section.lookupKey(AstraConfig.GRANT_REVOKE_ENDPOINT_KEY)).hasValue(base + "/v2/oauth/revoke");
+
+            assertThat(config.lookupLoginGrant(ProfileName.mkUnsafe("grant-profile"))).hasValueSatisfying(grant -> {
+                assertThat(grant.requestedResource()).hasValue(DB);
+                assertThat(grant.aud()).containsExactly("https://other.example/api");
+                assertThat(grant.aud()).doesNotContain(DB);
+            });
+        }
+
+        @Test
+        void falls_back_to_the_token_response_scope_and_leaves_unrequested_fields_empty() {
+            val jwt = jwtWithClaims("{\"sub\":\"user1\"}");
+
+            loginReturning(
+                url -> new LoginRequest(Optional.of(url), Optional.of(ProfileName.mkUnsafe("bare-grant-profile")), false),
+                "{\"access_token\":\"" + jwt + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"scope\":\"astra:db:read\"}"
+            );
+
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+            assertThat(config.lookupLoginGrant(ProfileName.mkUnsafe("bare-grant-profile"))).hasValueSatisfying(grant -> {
+                assertThat(grant.requestedScope()).isEmpty();
+                assertThat(grant.requestedResource()).isEmpty();
+                assertThat(grant.scope()).hasValue("astra:db:read");
+                assertThat(grant.aud()).isEmpty();
+            });
+        }
+
+        @Test
+        void the_default_copy_carries_the_grant_too() {
+            val jwt = jwtWithClaims("{\"aud\":\"https://other.example/api\",\"scp\":\"astra:db:read\"}");
+
+            loginReturning(
+                url -> new LoginRequest(Optional.of(url), Optional.of(ProfileName.mkUnsafe("grant-default")), true),
+                "{\"access_token\":\"" + jwt + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}"
+            );
+
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+            assertThat(config.lookupLoginGrant(ProfileName.DEFAULT)).isEqualTo(config.lookupLoginGrant(ProfileName.mkUnsafe("grant-default"))).isPresent();
         }
 
         @Test
