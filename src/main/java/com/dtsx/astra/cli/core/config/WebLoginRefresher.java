@@ -22,7 +22,7 @@ import static com.dtsx.astra.cli.core.output.ExitCode.INVALID_TOKEN;
  * Keeps a browser login usable without the user logging in again: renews the access token of an OAuth login profile
  * shortly before it expires, so commands never send a token that is about to be rejected.
  * <p>
- * A refresh holds {@link AstraConfig#withLock}, the same lock every config write takes, and only when one is due.
+ * A refresh holds {@link AstraConfig#withLock}, the same lock every config write takes, and only when one is due or the server refused the token.
  * <p>
  * The token endpoint is the one stored with the profile's login grant. The refresh request carries no {@code scope} or
  * {@code resource}: the session-service re-issues the scope recorded at login and ignores both on refresh.
@@ -76,6 +76,28 @@ public class WebLoginRefresher {
             } else {
                 ctx.log().debug("Web login: profile ", profileName.unwrap(), " was already renewed by another process");
             }
+        });
+    }
+
+    /**
+     * Renews the profile's access token regardless of its expiry, for when the server refused {@code refused}.
+     * Does nothing if the profile did not come from a browser login, or if another process has already replaced that token.
+     */
+    public void refreshNow(AstraConfig config, ProfileName profileName, AstraToken refused) {
+        config.withLock(() -> {
+            config.reload();
+
+            if (config.lookupWebLogin(profileName).isEmpty()) {
+                return;
+            }
+
+            if (config.lookupProfile(profileName).filter((p) -> !p.token().equals(refused)).isPresent()) {
+                ctx.log().debug("Web login: profile ", profileName.unwrap(), " was already renewed by another process");
+                return;
+            }
+
+            ctx.log().debug("Web login: the server refused the access token for profile ", profileName.unwrap(), ", renewing it");
+            refresh(config, profileName);
         });
     }
 
