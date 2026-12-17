@@ -101,42 +101,32 @@ public class AstraConfig {
         return path;
     }
 
-    private Profile mkProfileFromSection(IniSection section) {
+    private static Profile mkProfileFromSection(IniSection section, Path configFile) {
         val profileName = ProfileName.parse(section.name())
             .getRight(msg ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing profile name: " + msg), backingFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing profile name: " + msg), configFile)
             );
 
-        val appToken = section.lookupKey(TOKEN_KEY);
-        val hasSessionToken = section.lookupKey(SESSION_TOKEN_KEY).isPresent();
+        val useAppToken = section.lookupKey(TOKEN_KEY).isPresent();
 
-        if (appToken.isEmpty() && !hasSessionToken) {
-            throw new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@ or @'!" + SESSION_TOKEN_KEY + "!@"), backingFile);
-        }
-
-        val useAppToken = appToken.isPresent();
-        val keyName = useAppToken ? TOKEN_KEY : SESSION_TOKEN_KEY;
-        val tokenStr = useAppToken ? appToken.get() : resolveSessionToken(section);
-
-        val token = AstraToken.parse(tokenStr)
-            .getRight(msg ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing @'!" + keyName + "!@: " + msg), backingFile)
+        val tokenStr = section.lookupKey(useAppToken ? TOKEN_KEY : SESSION_TOKEN_KEY)
+            .orElseThrow(() ->
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@ or @'!" + SESSION_TOKEN_KEY + "!@"), configFile)
             );
+
+        // a session token is a JWT, which AstraToken.parse rejects (it only accepts AstraCS: tokens)
+        val token = (useAppToken)
+            ? AstraToken.parse(tokenStr).getRight(msg ->
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing @'!" + TOKEN_KEY + "!@: " + msg), configFile)
+            )
+            : AstraToken.mkUnsafe(tokenStr);
 
         val env = lookupEnvironment(section)
             .getRight(msg ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), msg), backingFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), msg), configFile)
             );
 
         return new Profile(Optional.of(profileName), token, env, useAppToken ? Profile.TokenKind.ASTRA_CS : Profile.TokenKind.SESSION);
-    }
-
-    /** The session token stored inline in the profile section. */
-    private String resolveSessionToken(IniSection section) {
-        return section.lookupKey(SESSION_TOKEN_KEY)
-            .orElseThrow(() ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + SESSION_TOKEN_KEY + "!@"), backingFile)
-            );
     }
 
     private static String invalidProfileMsg(String profileName, String issue) {
@@ -176,7 +166,7 @@ public class AstraConfig {
     public List<Profile> profiles() {
         if (cachedProfiles == null) {
             cachedProfiles = backingIniFile.getSections().stream()
-                .map(this::mkProfileFromSection)
+                .map(section -> mkProfileFromSection(section, backingFile))
                 .toList();
         }
         return cachedProfiles;

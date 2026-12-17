@@ -32,6 +32,7 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
     private ConnectionOptions $connOpts = ConnectionOptions.EMPTY;
 
     private @Nullable ProfileContext cachedProfileCacheContext;
+    private @Nullable AstraConfig cachedConfig;
 
     public sealed interface ProfileSource {
         record Forced(Profile profile) implements ProfileSource {}
@@ -71,7 +72,7 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
 
         val hint = (names.isEmpty())
             ? new Hint("Create a profile with an AstraCS token:", "${cli.name} config create <name> --token <token> [--env <env>]")
-            : new Hint("Switch to a profile with an AstraCS token:", "${cli.name} auth-switch --profile " + names.getFirst());
+            : new Hint("Use a profile with an AstraCS token:", "${cli.name} config use " + names.getFirst());
 
         throw new AstraCliException(ILLEGAL_OPERATION, """
           @|bold,red Error: '%s' needs an AstraCS token, but profile '%s' holds a short-lived login token (JWT).|@
@@ -85,15 +86,19 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
     }
 
     private List<String> astraCsProfileNames() {
-        val path = (profileContext().source() instanceof CustomFile(var p, _))
-            ? p
-            : AstraConfig.resolveDefaultAstraConfigFile(ctx);
+        var config = cachedConfig;
 
-        if (!Files.exists(path)) {
-            return List.of();
+        if (config == null) { // only for a forced profile, which does not read a config file
+            val path = AstraConfig.resolveDefaultAstraConfigFile(ctx);
+
+            if (!Files.exists(path)) {
+                return List.of();
+            }
+
+            config = AstraConfig.readAstraConfigFile(ctx, path, false);
         }
 
-        return AstraConfig.readAstraConfigFile(ctx, path, false).profiles().stream()
+        return config.profiles().stream()
             .filter(p -> p.tokenKind() == Profile.TokenKind.ASTRA_CS)
             .map(p -> p.nameOrDefault().unwrap())
             .toList();
@@ -176,6 +181,7 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
 
     private ProfileContext mkProfileContextFromConfigFile(ProfileSource source, @Nullable Path path, ProfileName targetProfileName) {
         val config = AstraConfig.readAstraConfigFile(ctx, path, false);
+        cachedConfig = config;
 
         val profile = resolveProfileFromConfig(config, targetProfileName);
         val mirrors = resolveMirrorProfiles(config, profile);

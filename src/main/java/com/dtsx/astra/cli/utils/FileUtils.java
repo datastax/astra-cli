@@ -109,7 +109,6 @@ public class FileUtils {
         try {
             Files.createDirectories(path.getParent());
             Files.createFile(path);
-            setOwnerReadWrite(path);
         } catch (FileAlreadyExistsException _) {
            // whatever
         } catch (Exception e) {
@@ -117,10 +116,7 @@ public class FileUtils {
         }
     }
 
-    /**
-     * Restrict a file to owner-read + owner-write (POSIX 0600).
-     * Silently ignored on non-POSIX file systems (Windows, jimfs in tests).
-     */
+    // owner-read + owner-write (0600); ignored on file systems without POSIX permissions (Windows, jimfs in tests)
     public void setOwnerReadWrite(Path path) {
         try {
             Files.setPosixFilePermissions(path, Set.of(
@@ -128,7 +124,7 @@ public class FileUtils {
                 PosixFilePermission.OWNER_WRITE
             ));
         } catch (UnsupportedOperationException | IOException _) {
-            // Non-POSIX filesystem (Windows, jimfs) — best effort only
+            // best effort only
         }
     }
 
