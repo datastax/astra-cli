@@ -369,7 +369,7 @@ public class LoginOperation implements Operation<LoginResult> {
             return;
         }
         try {
-            new WebLoginClient(discovery.revocationEndpoint()).revoke(tokenToRevoke, CLIENT_ID);
+            new WebLoginClient(ctx, discovery.revocationEndpoint()).revoke(tokenToRevoke, CLIENT_ID);
         } catch (Exception revokeEx) {
             ctx.log().warn("The login profile could not be saved, and the login server could not revoke the token it issued, so it stays valid until it expires.");
             ctx.log().debug("Login: revoke after failed save: ", revokeEx.getMessage());

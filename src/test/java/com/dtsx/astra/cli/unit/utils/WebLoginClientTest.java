@@ -1,6 +1,8 @@
 package com.dtsx.astra.cli.unit.utils;
 
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
+import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
+import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.cli.utils.WebLoginClient;
 import com.sun.net.httpserver.HttpServer;
 import lombok.val;
@@ -23,6 +25,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class WebLoginClientTest {
     private HttpServer server;
     private WebLoginClient client;
+
+    @UseTestCtx(fs = "jimfs")
+    private TestCliContext ctx;
 
     private final List<Map<String, String>> requests = new ArrayList<>();
     private int status = 200;
@@ -47,7 +52,7 @@ public class WebLoginClientTest {
         });
         server.start();
         val base = "http://127.0.0.1:" + server.getAddress().getPort();
-        client = new WebLoginClient(base + "/v2/oauth/revoke");
+        client = new WebLoginClient(ctx.get(), base + "/v2/oauth/revoke");
     }
 
     @AfterEach
@@ -84,7 +89,7 @@ public class WebLoginClientTest {
     @Test
     void revoke_without_a_revocation_endpoint_is_reported_without_sending_anything() {
         val base = "http://127.0.0.1:" + server.getAddress().getPort();
-        val noRevoke = new WebLoginClient(null);
+        val noRevoke = new WebLoginClient(ctx.get(), null);
 
         assertThatThrownBy(() -> noRevoke.revoke("the-refresh-token", "astra-cli"))
             .isInstanceOf(AstraCliException.class)

@@ -1,7 +1,7 @@
 package com.dtsx.astra.cli.utils;
 
+import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
-import lombok.extern.slf4j.Slf4j;
 import lombok.val;
 import org.jetbrains.annotations.Nullable;
 
@@ -22,14 +22,15 @@ import static com.dtsx.astra.cli.core.output.ExitCode.IO_ISSUE;
  * Talks to the revocation endpoint of the authorization server.
  * The URL comes from the server metadata; nothing is hardcoded.
  */
-@Slf4j
 public class WebLoginClient {
 
+    private final CliContext ctx;
     private final @Nullable String revokeUrl;
     private final HttpClient client;
 
     /** {@code revokeUrl} comes from the authorization server's metadata and is null when it does not advertise a revocation endpoint. */
-    public WebLoginClient(@Nullable String revokeUrl) {
+    public WebLoginClient(CliContext ctx, @Nullable String revokeUrl) {
+        this.ctx = ctx;
         this.revokeUrl = revokeUrl;
         this.client = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
@@ -59,7 +60,7 @@ public class WebLoginClient {
             .map(e -> URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8) + "=" + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
             .collect(Collectors.joining("&"));
 
-        log.debug("WebLoginClient: POST {}", url);
+        ctx.log().debug("WebLoginClient: POST ", url);
 
         val request = HttpRequest.newBuilder()
             .uri(URI.create(url))
@@ -76,11 +77,11 @@ public class WebLoginClient {
             Thread.currentThread().interrupt();
             throw fail("The login was interrupted.");
         } catch (IOException e) {
-            log.debug("WebLoginClient: network error reaching {}: {}", url, e.getMessage());
+            ctx.log().debug("WebLoginClient: network error reaching ", url, ": ", e.getMessage());
             throw fail("Could not reach the login server.");
         }
 
-        log.debug("WebLoginClient: response HTTP {}", response.statusCode());
+        ctx.log().debug("WebLoginClient: response HTTP ", String.valueOf(response.statusCode()));
         return response;
     }
 
