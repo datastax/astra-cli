@@ -4,6 +4,7 @@ import lombok.experimental.UtilityClass;
 import lombok.val;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -36,6 +37,25 @@ public class JwtUtils {
             return result;
         } catch (Exception e) {
             return List.of();
+        }
+    }
+
+    /** True only when {@code token} is a JWT whose numeric {@code exp} claim is at or before {@code now}. */
+    public static boolean isExpired(String token, Instant now) {
+        val parts = token.split("\\.");
+
+        if (parts.length != 3) {
+            return false;
+        }
+
+        try {
+            val payload = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
+            val exp = JsonUtils.readTree(payload).path("exp");
+
+            return exp.isNumber() && exp.asLong() <= now.getEpochSecond();
+        } catch (Exception e) {
+            // not a JWT we can read, so there's nothing to say about its expiry
+            return false;
         }
     }
 }
