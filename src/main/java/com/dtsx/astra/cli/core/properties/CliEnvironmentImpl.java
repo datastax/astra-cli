@@ -1,5 +1,6 @@
 package com.dtsx.astra.cli.core.properties;
 
+import com.dtsx.astra.cli.utils.ShellUtils;
 import lombok.val;
 
 public class CliEnvironmentImpl implements CliEnvironment {
@@ -31,5 +32,10 @@ public class CliEnvironmentImpl implements CliEnvironment {
     @Override
     public boolean isTty() {
         return System.console() != null && System.console().isTerminal();
+    }
+
+    @Override
+    public void openUrl(String url) {
+        ShellUtils.openURL(url);
     }
 }
