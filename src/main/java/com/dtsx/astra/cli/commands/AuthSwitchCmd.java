@@ -1,5 +1,7 @@
 package com.dtsx.astra.cli.commands;
 
+import com.dtsx.astra.cli.core.CliConstants.$Profile;
+import com.dtsx.astra.cli.core.completions.impls.AvailableProfilesCompletion;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.help.Example;
@@ -24,7 +26,7 @@ import static com.dtsx.astra.cli.core.output.ExitCode.PROFILE_NOT_FOUND;
 @Command(
     name = "auth-switch",
     description = {
-        "Switch to a different profile, logging in again if its token has expired.",
+        "Switch the default profile, logging in again if expired",
         "",
         "If the profile's token is still valid, it becomes the default profile with no",
         "browser and no network call.",
@@ -45,9 +47,10 @@ import static com.dtsx.astra.cli.core.output.ExitCode.PROFILE_NOT_FOUND;
 public class AuthSwitchCmd extends AbstractOperationalCmd<SwitchResult> {
 
     @Option(
-        names = { "--profile" },
+        names = { $Profile.LONG, $Profile.SHORT },
         description = "Profile to switch to. Defaults to 'default'.",
-        paramLabel = "PROFILE"
+        completionCandidates = AvailableProfilesCompletion.class,
+        paramLabel = $Profile.LABEL
     )
     public Optional<ProfileName> $profile = Optional.empty();
 

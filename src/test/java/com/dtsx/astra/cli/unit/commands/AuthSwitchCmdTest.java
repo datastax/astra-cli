@@ -115,6 +115,7 @@ public class AuthSwitchCmdTest {
 
     private HttpServer tokenServer;
     private final AtomicInteger refreshRequests = new AtomicInteger();
+    private boolean rejectRefresh = false;
 
     @AfterEach
     void stopTokenServer() {
@@ -128,8 +129,8 @@ public class AuthSwitchCmdTest {
         tokenServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         tokenServer.createContext("/token", exchange -> {
             refreshRequests.incrementAndGet();
-            val body = ("{\"access_token\":\"" + RENEWED_JWT + "\",\"expires_in\":900,\"refresh_token\":\"new-refresh\"}").getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(200, body.length);
+            val body = (rejectRefresh ? "{\"error\":\"invalid_grant\"}" : "{\"access_token\":\"" + RENEWED_JWT + "\",\"expires_in\":900,\"refresh_token\":\"new-refresh\"}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(rejectRefresh ? 400 : 200, body.length);
             exchange.getResponseBody().write(body);
             exchange.getResponseBody().close();
         });
@@ -411,5 +412,53 @@ public class AuthSwitchCmdTest {
                 assertThat(e.code()).isEqualTo(ExitCode.ILLEGAL_OPERATION);
                 assertThat(e.getMessage()).contains("Token exchange failed: HTTP 400");
             });
+    }
+
+    @Test
+    void a_rejected_refresh_token_stops_the_switch_while_the_access_token_is_still_valid() throws IOException {
+        rejectRefresh = true;
+        val endpoint = startTokenServer();
+        createProfiles(DEFAULT, OTHER_VALID_JWT);
+        createRenewableLogin(STAGING, VALID_JWT, Instant.now().plusSeconds(30), endpoint);
+        val login = new FakeLogin(new LoginError("must not be called"));
+
+        assertThatThrownBy(() -> runSwitch(Optional.of(STAGING), login))
+            .isInstanceOf(AstraCliException.class)
+            .hasMessageContaining("could not be renewed");
+
+        assertThat(login.requests).isEmpty();
+        assertThat(tokenOf(DEFAULT)).isEqualTo(OTHER_VALID_JWT);
+    }
+
+    @Test
+    void a_rejected_refresh_token_on_an_expired_login_goes_to_the_browser() throws IOException {
+        rejectRefresh = true;
+        val endpoint = startTokenServer();
+        createProfiles(DEFAULT, OTHER_VALID_JWT);
+        createRenewableLogin(STAGING, EXPIRED_JWT, Instant.ofEpochSecond(1), endpoint);
+        val login = new FakeLogin(new LoginSuccess(STAGING, true, Optional.empty(), Optional.empty()));
+
+        val result = runSwitch(Optional.of(STAGING), login);
+
+        assertThat(result).isEqualTo(new AuthSwitchOperation.Switched(STAGING, true));
+        assertThat(login.requests).hasSize(1);
+    }
+
+    @Test
+    void database_is_reported_as_ignored_when_the_login_is_still_valid() {
+        createProfiles(DEFAULT, OTHER_VALID_JWT, STAGING, VALID_JWT);
+
+        new AuthSwitchOperation(ctx.get(), new SwitchRequest(Optional.empty(), Optional.of(STAGING), Optional.of("https://db.example")), new FakeLogin(new LoginError("unused"))).execute();
+
+        assertThat(ctx.rawOutput().stream().map(l -> l.unwrap())).anyMatch(l -> l.contains("Ignored --database") && l.contains("staging"));
+    }
+
+    @Test
+    void no_note_is_printed_when_database_is_not_given() {
+        createProfiles(DEFAULT, OTHER_VALID_JWT, STAGING, VALID_JWT);
+
+        runSwitch(Optional.of(STAGING), new FakeLogin(new LoginError("unused")));
+
+        assertThat(ctx.rawOutput().stream().map(l -> l.unwrap())).noneMatch(l -> l.contains("Ignored --database"));
     }
 }

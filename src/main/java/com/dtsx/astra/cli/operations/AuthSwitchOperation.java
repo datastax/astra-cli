@@ -2,11 +2,14 @@ package com.dtsx.astra.cli.operations;
 
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.AstraConfig;
+import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.config.WebLoginRefresher;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginRequest;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
+import com.dtsx.astra.cli.operations.config.ConfigUseOperation;
+import com.dtsx.astra.cli.operations.config.ConfigUseOperation.UseConfigRequest;
 import com.dtsx.astra.cli.utils.JwtUtils;
 import com.dtsx.astra.cli.utils.ShellUtils;
 import lombok.val;
@@ -66,18 +69,26 @@ public class AuthSwitchOperation implements Operation<AuthSwitchOperation.Switch
             return new ProfileNotFound(target);
         }
 
-        try {
-            WebLoginRefresher.forContext(ctx).refreshIfNeeded(config, target);
-        } catch (AstraCliException ignored) {
-            // refresh failed; fall back to browser login below if expired
+        // an AstraCS profile has nothing to renew
+        if (profile.get().isSessionToken()) {
+            try {
+                WebLoginRefresher.forContext(ctx).refreshIfNeeded(config, target);
+            } catch (AstraCliException e) {
+                // the token is still valid but its login was rejected: say so, like every other command. An expired token goes to the browser below
+                if (!isExpired(profile.get())) {
+                    throw e;
+                }
+            }
         }
 
         val currentProfile = config.lookupProfile(target).orElse(profile.get());
 
-        // Client-side check only; the server stays the authority on whether the token is valid.
-        if (!currentProfile.isSessionToken() || !JwtUtils.isExpired(currentProfile.token().unsafeUnwrap(), Instant.now())) {
+        if (!isExpired(currentProfile)) {
             if (!target.isDefault()) {
-                config.modify(modCtx -> modCtx.setDefault(target));
+                new ConfigUseOperation(config, new UseConfigRequest(target)).execute();
+            }
+            if (request.database().isPresent()) {
+                ctx.log().info("Ignored --database: the login for profile '", target.unwrap(), "' is still valid, so no new login was needed.");
             }
             return new Switched(target, false);
         }
@@ -94,5 +105,10 @@ public class AuthSwitchOperation implements Operation<AuthSwitchOperation.Switch
             case LoginOperation.LoginCancelled c -> new LoginCancelled(target);
             case LoginOperation.LoginError e -> new LoginFailed(target, e.message());
         };
+    }
+
+    /** Client-side check only; the server stays the authority on whether the token is valid. */
+    private static boolean isExpired(Profile profile) {
+        return profile.isSessionToken() && JwtUtils.isExpired(profile.token().unsafeUnwrap(), Instant.now());
     }
 }
