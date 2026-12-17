@@ -2,11 +2,13 @@ package com.dtsx.astra.cli.operations;
 
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.AstraConfig;
+import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
 import com.dtsx.astra.cli.utils.DatabaseUrlUtils;
 import com.dtsx.astra.cli.utils.JsonUtils;
+import com.dtsx.astra.cli.utils.JwtUtils;
 import com.dtsx.astra.cli.utils.WebLoginClient;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import com.sun.net.httpserver.HttpExchange;
@@ -41,6 +43,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
+import static com.dtsx.astra.cli.core.config.WebLoginRefresher.CLIENT_ID;
+
 /**
  * Logs the user in through the browser so the CLI gets a short-lived OAuth token instead of a static AstraCS token.
  * The result is a profile in the config file holding the access token and, when the server issues them, its refresh token and expiry.
@@ -59,7 +63,6 @@ import java.util.function.Consumer;
 public class LoginOperation implements Operation<LoginResult> {
     private static final int TIMEOUT_SECONDS = 300;
     private static final String CALLBACK_PATH = "/callback";
-    private static final String CLIENT_ID = "astra-cli";
     private static final String OAUTH_METADATA_PATH = "/.well-known/oauth-authorization-server";
     private static final String OIDC_METADATA_PATH = "/.well-known/openid-configuration";
     private static final String DEFAULT_LOGIN_URL = "https://astra.datastax.com/v1/login";
@@ -336,9 +339,20 @@ public class LoginOperation implements Operation<LoginResult> {
             val env = resource.map(DatabaseUrlUtils::environmentOf).orElse(AstraEnvironment.PROD);
             val expiresAt = exchange.expiresIn() != null ? Instant.now().plusSeconds(exchange.expiresIn()) : null;
 
+            val grant = new LoginGrant(
+                scope,
+                resource,
+                grantedScope(exchange.accessToken(), exchange.scope()),
+                JwtUtils.audiences(exchange.accessToken()),
+                discovery.authorizationEndpoint(),
+                discovery.tokenEndpoint(),
+                Optional.ofNullable(discovery.revocationEndpoint())
+            );
+
             config.modify(modCtx -> {
                 modCtx.deleteProfile(profileName);
                 modCtx.createWebProfile(profileName, token, exchange.refreshToken(), expiresAt, env);
+                modCtx.setLoginGrant(profileName, grant);
                 copiesOfReplacedLogin.forEach(copy -> modCtx.copyProfile(profileName, copy));
                 if (request.setAsDefault()) {
                     modCtx.setDefault(profileName);
@@ -384,7 +398,7 @@ public class LoginOperation implements Operation<LoginResult> {
             return;
         }
         try {
-            new WebLoginClient(ctx, discovery.revocationEndpoint()).revoke(tokenToRevoke, CLIENT_ID);
+            new WebLoginClient(ctx, discovery.tokenEndpoint(), discovery.revocationEndpoint()).revoke(tokenToRevoke, CLIENT_ID);
         } catch (Exception revokeEx) {
             ctx.log().warn("The login profile could not be saved, and the login server could not revoke the token it issued, so it stays valid until it expires.");
             ctx.log().debug("Login: revoke after failed save: ", revokeEx.getMessage());

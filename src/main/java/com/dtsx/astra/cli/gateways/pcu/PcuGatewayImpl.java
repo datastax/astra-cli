@@ -82,6 +82,7 @@ public class PcuGatewayImpl implements PcuGateway {
             "PCU group %s".formatted(ctx.highlight(ref)),
             target,
             () -> new PcuStatus(findOne(ref)),
+            api.tokenSource()::renew,
             ctx::highlight,
             timeout
         );
