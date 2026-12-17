@@ -55,8 +55,10 @@ public class LogoutOperation implements Operation<LogoutResult> {
             return new NotABrowserLogin(profileName);
         }
 
-        val tokenToRevoke = config.lookupWebLogin(profileName)
-            .map(AstraConfig.WebLogin::refreshToken)
+        // read the key directly: a login saved without an expiry has a refresh token that lookupWebLogin does not return
+        val tokenToRevoke = config.lookupSection(profileName.unwrap())
+            .flatMap((section) -> section.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))
+            .filter((token) -> !token.isBlank())
             .orElseGet(() -> profile.get().token().unsafeUnwrap());
 
         val revocation = revoke(config.lookupLoginGrant(profileName), tokenToRevoke);

@@ -153,6 +153,20 @@ public class LogoutOperationTest {
     }
 
     @Test
+    void revokes_the_refresh_token_of_a_login_saved_without_an_expiry() {
+        val config = config();
+        config.modify((c) -> c.createWebProfile(WEB, AstraToken.mkUnsafe(JWT), "the-refresh", null, AstraEnvironment.PROD));
+        config.modify((c) -> c.setLoginGrant(WEB, new LoginGrant(
+            Optional.empty(), Optional.empty(), Optional.empty(), List.of(),
+            "https://auth.example/session-service/v2/oauth/authorize", "https://auth.example/session-service/v2/oauth/token", Optional.of(REVOKE_ENDPOINT)
+        )));
+
+        op(config).execute();
+
+        assertThat(revoked).containsExactly("the-refresh");
+    }
+
+    @Test
     void still_removes_the_profile_when_the_revoke_call_throws_something_unexpected() {
         val config = config();
         webLogin(config, "web", "the-refresh", AstraEnvironment.PROD);
