@@ -78,7 +78,7 @@ public class LogoutCmd extends AbstractConfigCmd<LogoutResult> {
 
         if (!r.revokedOnServer()) {
             lines.add("");
-            lines.add("Its token stays valid until it expires.");
+            lines.add("The access token stays valid until it expires.");
         }
 
         return OutputAll.response(String.join("\n", lines), sequencedMapOf(

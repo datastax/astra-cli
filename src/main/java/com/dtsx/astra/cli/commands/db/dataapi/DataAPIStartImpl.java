@@ -32,7 +32,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 public abstract class DataAPIStartImpl extends AbstractPromptForKeyspaceCmd<DataAPIExecResult> {
-    /** A login token with less than this left is renewed before it is embedded in a script. */
+    /** A login token with less than this left is renewed before it is embedded in the script the shell runs; nothing renews it there. */
     static final Duration SCRIPT_MIN_TOKEN_LIFETIME = Duration.ofMinutes(10);
 
     @ArgGroup(heading = "%nLanguage selectors:%n")
