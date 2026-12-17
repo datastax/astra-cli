@@ -139,6 +139,10 @@ Login tokens are valid for about one hour. Before a command runs, the CLI renews
 
 Renewal does not widen the grant: the login server re-issues the scope recorded at login. If a command needs more, log in again with `--scope`. If renewal fails and the token has expired, the command stops and tells you to log in again. Profiles saved before the grant was recorded have no stored token endpoint; log in again.
 
+### Logging out
+
+`astra logout [profile]` revokes the login's refresh token at the stored revocation endpoint (which also expires the linked AstraCS token on the server), then removes the profile (and its default copy). A failure at the server is reported but never stops the local cleanup. If the revoke call fails or no endpoint is stored, the token stays valid until it expires. With `-o json` the output includes `revokedOnServer` and `refreshTokenRevocation`.
+
 ### Commands that need an AstraCS token
 
 `astra db cqlsh`, `astra db dsbulk`, `astra dotenv` and `astra db create-dotenv` need an AstraCS token. With a login profile they stop and list the profiles that hold one. `astra token get` still works with a login profile and notes that the token is a short-lived JWT.
