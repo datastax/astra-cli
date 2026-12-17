@@ -181,7 +181,7 @@ public class AbstractConnectedCmdTest {
             assertThatThrownBy(cmd::profileContext)
                 .isInstanceOf(AstraCliException.class)
                 .hasMessageContaining("Your Astra login has expired")
-                .satisfies(e -> assertThat(((AstraCliException) e).nextSteps()).anyMatch(h -> h.command().equals("${cli.name} login")));
+                .satisfies(e -> assertThat(((AstraCliException) e).nextSteps()).anyMatch(h -> h.command().equals("${cli.name} config login")));
         }
 
         @Example
@@ -195,7 +195,7 @@ public class AbstractConnectedCmdTest {
 
             assertThatThrownBy(cmd::profileContext)
                 .isInstanceOf(AstraCliException.class)
-                .satisfies(e -> assertThat(((AstraCliException) e).nextSteps()).anyMatch(h -> h.command().equals("${cli.name} login --name work --no-default")));
+                .satisfies(e -> assertThat(((AstraCliException) e).nextSteps()).anyMatch(h -> h.command().equals("${cli.name} config login --name work --no-default")));
         }
 
         @Example

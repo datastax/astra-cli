@@ -309,7 +309,7 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
         """.formatted(
             profileName.unwrap()
         ), List.of(
-            new Hint("Log in again:", "${cli.name} login" + (profileName.isDefault() ? "" : " --name " + profileName.unwrap() + " --no-default"))
+            new Hint("Log in again:", "${cli.name} config login" + (profileName.isDefault() ? "" : " --name " + profileName.unwrap() + " --no-default"))
         ));
     }
 
