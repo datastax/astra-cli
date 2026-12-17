@@ -114,10 +114,24 @@ astra setup
 
 The `astra config` subcommands can be further used to manage your configuration profiles.
 
+Alternatively, `astra login` signs you in through your browser (OAuth2 with PKCE), where you choose your organization and role, and saves the resulting session token as a profile.
+
 Each profile holds one kind of credential:
 
 - a browser-login session token (`ASTRA_SESSION_TOKEN`), a short-lived JWT written by `astra login`;
 - an AstraCS token (`ASTRA_DB_APPLICATION_TOKEN`), written by `astra setup` or `astra config create --token`. AstraCS tokens are still supported and behave as before, and the CLI does not check them for login expiry.
+
+`astra login` will not overwrite a profile that holds an AstraCS token; pick another profile with `--name <name>` instead.
+
+### Logging in with the browser
+
+```bash
+astra login [--name <profile>] [--no-default] [--database <endpoint>] [--scope "<scopes>"]
+```
+
+- The organization and role are chosen in the browser. There is no role flag.
+- `--database <endpoint>` sends the database URL as the RFC 8707 `resource`. `--scope` sends a space-delimited scope. These are requests: your choices in the browser decide what the token is granted, and the CLI does not assume the token's `aud` equals the requested resource.
+- The CLI takes the host of the login URL (`--login-url` or `ASTRA_LOGIN_URL`) as the issuer, reads the login server's metadata from `/.well-known/oauth-authorization-server` at that host (falling back to `/.well-known/openid-configuration`), and refuses metadata whose `issuer` is not exactly that host. The authorize, token and revocation endpoints come from the metadata, so they may sit under a path. It stores them in the profile with what was requested and what was granted (`ASTRA_GRANT_*` keys in `.astrarc`). Tokens live in `.astrarc`; OS keychain storage is not part of this version.
 
 ### Commands that need an AstraCS token
 
@@ -588,7 +602,7 @@ The Astra CLI will now respect the `$XDG_DATA_HOME` and `$XDG_CONFIG_HOME` envir
     <li>automatically patch cqlsh script to work on machines with a newer python version as default by testing for older python versions explicitly</li>
     <li>consistent support of the `--output` flag across all commands–either a format is supported, or the command will error out before doing anything</li>
     <li>removed `astra-init` script in favor of the `astra compgen` command</li>
-    <li>removed `astra login` since it was just an alias of `astra setup`</li>
+    <li>`astra login` is no longer an alias of `astra setup`; it now logs in through your browser (OAuth2 with PKCE), where you pick your organization and role, and stores the resulting session token in your `.astrarc`</li>
     <li>`setup` command has been completely rewritten and improved to be much more interactive and user-friendly</li>
     <li>fewer API calls will be made due to better internal caching and logic (commands may be much faster now!)</li>
     <li>fixed inconsistent shell coloring in places (--no-color now definitively works everywhere)</li>
