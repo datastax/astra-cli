@@ -137,9 +137,9 @@ astra login [--name <profile>] [--no-default] [--database <endpoint>] [--scope "
 
 ### Token renewal
 
-Login tokens are valid for about one hour. Before a command runs, the CLI renews a login token that has less than 60 seconds left, using the refresh token and the token endpoint stored at login. `astra db data-api` (including the Python and JS shells) renews a token with less than 10 minutes left, because the token is embedded in the script it starts and nothing renews it while the shell runs. A shell open for longer than the token lifetime starts failing; start a new one.
+Login tokens are valid for about one hour (per the session-service source). Before a command runs, the CLI renews a login token that has less than 60 seconds left, using the refresh token and the token endpoint stored at login. `astra db data-api` (including the Python and JS shells) renews a token with less than 10 minutes left, because the token is embedded in the script it starts and nothing renews it while the shell runs. A shell open for longer than the token lifetime starts failing; start a new one.
 
-Renewal does not widen the grant: the login server re-issues the scope recorded at login. If a command needs more, log in again with `--scope`. If renewal fails and the token has expired, the command stops and tells you to log in again. Profiles saved before the grant was recorded have no stored token endpoint; log in again.
+Renewal does not widen the grant: per the session-service source, the login server re-issues the scope recorded at login. If a command needs more, log in again with `--scope`. If the login server rejects the refresh token (expired or revoked), the command stops and tells you to log in again, even if the access token is still valid. For any other renewal failure the command stops only when the token has expired. Profiles saved before the grant was recorded have no stored token endpoint; log in again.
 
 ### Logging out
 
