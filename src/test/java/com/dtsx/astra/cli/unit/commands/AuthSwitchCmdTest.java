@@ -1,8 +1,14 @@
 package com.dtsx.astra.cli.unit.commands;
 
+import com.dtsx.astra.cli.commands.AuthSwitchCmd;
 import com.dtsx.astra.cli.core.config.AstraConfig;
+import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
 import com.dtsx.astra.cli.core.config.ProfileName;
+import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.output.ExitCode;
+import com.dtsx.astra.cli.core.output.Hint;
+import com.dtsx.astra.cli.core.output.formats.OutputHuman;
 import com.dtsx.astra.cli.operations.AuthSwitchOperation;
 import com.dtsx.astra.cli.operations.AuthSwitchOperation.SwitchRequest;
 import com.dtsx.astra.cli.operations.AuthSwitchOperation.SwitchResult;
@@ -15,16 +21,26 @@ import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
+import com.sun.net.httpserver.HttpServer;
 import lombok.val;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static com.dtsx.astra.cli.unit.utils.JwtUtilsTest.jwtWithPayload;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Unit tests for AuthSwitchOperation.
@@ -41,6 +57,7 @@ public class AuthSwitchCmdTest {
     private static final String OTHER_VALID_JWT = jwtWithPayload("{\"sub\":\"other\",\"exp\":4102444800}");
     private static final String EXPIRED_JWT = jwtWithPayload("{\"sub\":\"user\",\"exp\":1}");
     private static final String NEW_JWT = jwtWithPayload("{\"sub\":\"user\",\"exp\":4102444801}");
+    private static final String RENEWED_JWT = jwtWithPayload("{\"sub\":\"renewed\",\"exp\":4102444802}");
 
     private static final ProfileName DEFAULT = ProfileName.DEFAULT;
     private static final ProfileName STAGING = ProfileName.mkUnsafe("staging");
@@ -94,6 +111,52 @@ public class AuthSwitchCmdTest {
 
     private SwitchResult runSwitch(Optional<ProfileName> profile, FakeLogin login) {
         return new AuthSwitchOperation(ctx.get(), new SwitchRequest(Optional.empty(), profile, Optional.empty()), login).execute();
+    }
+
+    private HttpServer tokenServer;
+    private final AtomicInteger refreshRequests = new AtomicInteger();
+
+    @AfterEach
+    void stopTokenServer() {
+        if (tokenServer != null) {
+            tokenServer.stop(0);
+        }
+    }
+
+    /** Stands in for the token endpoint; every refresh is answered with RENEWED_JWT and a rotated refresh token. */
+    private String startTokenServer() throws IOException {
+        tokenServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        tokenServer.createContext("/token", exchange -> {
+            refreshRequests.incrementAndGet();
+            val body = ("{\"access_token\":\"" + RENEWED_JWT + "\",\"expires_in\":900,\"refresh_token\":\"new-refresh\"}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.getResponseBody().close();
+        });
+        tokenServer.start();
+        return "http://127.0.0.1:" + tokenServer.getAddress().getPort();
+    }
+
+    /** A browser-login profile that can be renewed against the given endpoint. */
+    private void createRenewableLogin(ProfileName name, String jwt, Instant expiresAt, String endpoint) {
+        val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+
+        config.modify(modCtx -> modCtx.createWebProfile(name, AstraToken.mkUnsafe(jwt), "old-refresh", expiresAt, AstraEnvironment.PROD));
+        config.modify(modCtx -> modCtx.setLoginGrant(name, new LoginGrant(
+            Optional.empty(), Optional.empty(), Optional.empty(), List.of(), endpoint + "/authorize", endpoint + "/token", Optional.empty()
+        )));
+    }
+
+    private static class ExposedCmd extends AuthSwitchCmd {
+        OutputHuman human(Supplier<SwitchResult> result) {
+            return executeHuman(result);
+        }
+    }
+
+    private ExposedCmd cmd() {
+        val cmd = new ExposedCmd();
+        cmd.initCtx(ctx.ref());
+        return cmd;
     }
 
     @Test
@@ -247,5 +310,106 @@ public class AuthSwitchCmdTest {
 
         assertThat(result).isEqualTo(new AuthSwitchOperation.ProfileNotFound(DEFAULT));
         assertThat(login.requests).isEmpty();
+    }
+
+    @Test
+    void an_expired_login_that_can_be_refreshed_is_renewed_and_switched_without_the_browser() throws IOException {
+        val endpoint = startTokenServer();
+        createProfiles(DEFAULT, OTHER_VALID_JWT);
+        createRenewableLogin(STAGING, EXPIRED_JWT, Instant.ofEpochSecond(1), endpoint);
+        val login = new FakeLogin(new LoginError("must not be called"));
+
+        val result = runSwitch(Optional.of(STAGING), login);
+
+        assertThat(result).isEqualTo(new AuthSwitchOperation.Switched(STAGING, false));
+        assertThat(login.requests).isEmpty();
+        assertThat(refreshRequests).hasValue(1);
+        assertThat(tokenOf(STAGING)).isEqualTo(RENEWED_JWT);
+        assertThat(tokenOf(DEFAULT)).isEqualTo(RENEWED_JWT);
+    }
+
+    @Test
+    void a_login_about_to_expire_is_renewed_and_switched_without_the_browser() throws IOException {
+        val endpoint = startTokenServer();
+        createProfiles(DEFAULT, OTHER_VALID_JWT);
+        createRenewableLogin(STAGING, VALID_JWT, Instant.now().plusSeconds(30), endpoint);
+        val login = new FakeLogin(new LoginError("must not be called"));
+
+        val result = runSwitch(Optional.of(STAGING), login);
+
+        assertThat(result).isEqualTo(new AuthSwitchOperation.Switched(STAGING, false));
+        assertThat(login.requests).isEmpty();
+        assertThat(refreshRequests).hasValue(1);
+        assertThat(tokenOf(DEFAULT)).isEqualTo(RENEWED_JWT);
+    }
+
+    @Test
+    void a_login_far_from_expiry_is_switched_without_any_network_call() throws IOException {
+        val endpoint = startTokenServer();
+        createProfiles(DEFAULT, OTHER_VALID_JWT);
+        createRenewableLogin(STAGING, VALID_JWT, Instant.now().plusSeconds(3600), endpoint);
+        val login = new FakeLogin(new LoginError("must not be called"));
+
+        val result = runSwitch(Optional.of(STAGING), login);
+
+        assertThat(result).isEqualTo(new AuthSwitchOperation.Switched(STAGING, false));
+        assertThat(login.requests).isEmpty();
+        assertThat(refreshRequests).hasValue(0);
+        assertThat(tokenOf(DEFAULT)).isEqualTo(VALID_JWT);
+    }
+
+    @Test
+    void switching_to_default_itself_does_not_touch_the_config() throws IOException {
+        createProfiles(DEFAULT, VALID_JWT, STAGING, OTHER_VALID_JWT);
+        val path = AstraConfig.resolveDefaultAstraConfigFile(ctx.get());
+        val before = Files.readString(path);
+
+        runSwitch(Optional.empty(), new FakeLogin(new LoginError("must not be called")));
+
+        assertThat(Files.readString(path)).isEqualTo(before);
+        assertThat(tokenOf(STAGING)).isEqualTo(OTHER_VALID_JWT);
+    }
+
+    @Test
+    void the_output_says_switched_when_no_login_was_needed() {
+        val text = cmd().human(() -> new AuthSwitchOperation.Switched(STAGING, false)).renderAsHuman(ctx.get());
+
+        assertThat(text).contains("Switched to profile").contains("staging").doesNotContain("Logged in");
+    }
+
+    @Test
+    void the_output_says_logged_in_when_the_browser_login_ran() {
+        val text = cmd().human(() -> new AuthSwitchOperation.Switched(STAGING, true)).renderAsHuman(ctx.get());
+
+        assertThat(text).contains("Logged in and switched to profile").contains("staging");
+    }
+
+    @Test
+    void an_unknown_profile_fails_with_profile_not_found_and_points_to_config_list() {
+        assertThatThrownBy(() -> cmd().human(() -> new AuthSwitchOperation.ProfileNotFound(ProfileName.mkUnsafe("ghost"))))
+            .isInstanceOfSatisfying(AstraCliException.class, e -> {
+                assertThat(e.code()).isEqualTo(ExitCode.PROFILE_NOT_FOUND);
+                assertThat(e.getMessage()).contains("'ghost'");
+                assertThat(e.nextSteps()).hasSize(2);
+                assertThat(e.nextSteps()).extracting(Hint::command).contains("${cli.name} config list");
+            });
+    }
+
+    @Test
+    void a_cancelled_login_fails_with_execution_cancelled_and_says_the_profile_was_not_changed() {
+        assertThatThrownBy(() -> cmd().human(() -> new AuthSwitchOperation.LoginCancelled(STAGING)))
+            .isInstanceOfSatisfying(AstraCliException.class, e -> {
+                assertThat(e.code()).isEqualTo(ExitCode.EXECUTION_CANCELLED);
+                assertThat(e.getMessage()).contains("Profile 'staging' was not changed");
+            });
+    }
+
+    @Test
+    void a_failed_login_fails_with_illegal_operation_and_shows_the_reason() {
+        assertThatThrownBy(() -> cmd().human(() -> new AuthSwitchOperation.LoginFailed(STAGING, "Token exchange failed: HTTP 400")))
+            .isInstanceOfSatisfying(AstraCliException.class, e -> {
+                assertThat(e.code()).isEqualTo(ExitCode.ILLEGAL_OPERATION);
+                assertThat(e.getMessage()).contains("Token exchange failed: HTTP 400");
+            });
     }
 }
