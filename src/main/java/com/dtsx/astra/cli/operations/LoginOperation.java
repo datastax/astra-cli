@@ -107,7 +107,7 @@ public class LoginOperation implements Operation<LoginResult> {
     private final Consumer<String> openBrowser;
 
     /**
-     * What the user asked for with {@code astra login}. Everything here is a request; the choices made in the browser decide what is granted.
+     * What the user asked for with {@code astra config login}. Everything here is a request; the choices made in the browser decide what is granted.
      *
      * @param loginBaseUrl Overrides the login URL (otherwise {@code ASTRA_LOGIN_URL}, then the production login); its origin is the issuer the authorization server metadata must match.
      * @param profileName  Profile to create or overwrite. Empty means {@code default}.

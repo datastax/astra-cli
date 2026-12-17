@@ -1,4 +1,4 @@
-package com.dtsx.astra.cli.commands;
+package com.dtsx.astra.cli.commands.config;
 
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginSuccess;
@@ -12,10 +12,10 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Checks the scope comparison text printed by {@link LoginCmd} after a successful login.
- * The browser flow itself is covered by {@link LoginCmdTest}.
+ * Checks the scope comparison text printed by {@link ConfigLoginCmd} after a successful login.
+ * The browser flow itself is covered by {@link com.dtsx.astra.cli.unit.commands.LoginCmdTest}.
  */
-public class LoginCmdScopeOutputTest {
+public class ConfigLoginCmdScopeOutputTest {
 
     @UseTestCtx(fs = "jimfs")
     private TestCliContext ctx;
@@ -23,7 +23,7 @@ public class LoginCmdScopeOutputTest {
     private static final ProfileName WEB = ProfileName.mkUnsafe("web");
 
     private String render(LoginSuccess result) {
-        val cmd = new LoginCmd();
+        val cmd = new ConfigLoginCmd();
         cmd.initCtx(ctx.ref());
         val output = cmd.executeHuman(() -> result);
         return output.renderAsHuman(ctx.get());
