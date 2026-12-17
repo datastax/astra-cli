@@ -133,6 +133,12 @@ astra login [--name <profile>] [--no-default] [--database <endpoint>] [--scope "
 - `--database <endpoint>` sends the database URL as the RFC 8707 `resource`. `--scope` sends a space-delimited scope. These are requests: your choices in the browser decide what the token is granted, and the CLI does not assume the token's `aud` equals the requested resource.
 - The CLI takes the host of the login URL (`--login-url` or `ASTRA_LOGIN_URL`) as the issuer, reads the login server's metadata from `/.well-known/oauth-authorization-server` at that host (falling back to `/.well-known/openid-configuration`), and refuses metadata whose `issuer` is not exactly that host. The authorize, token and revocation endpoints come from the metadata, so they may sit under a path. It stores them in the profile with what was requested and what was granted (`ASTRA_GRANT_*` keys in `.astrarc`). Tokens live in `.astrarc`; OS keychain storage is not part of this version.
 
+### Token renewal
+
+Login tokens are valid for about one hour. Before a command runs, the CLI renews a login token that has less than 60 seconds left, using the refresh token and the token endpoint stored at login. `astra db data-api` (including the Python and JS shells) renews a token with less than 10 minutes left, because the token is embedded in the script it starts and nothing renews it while the shell runs. A shell open for longer than the token lifetime starts failing; start a new one.
+
+Renewal does not widen the grant: the login server re-issues the scope recorded at login. If a command needs more, log in again with `--scope`. If renewal fails and the token has expired, the command stops and tells you to log in again. Profiles saved before the grant was recorded have no stored token endpoint; log in again.
+
 ### Commands that need an AstraCS token
 
 `astra db cqlsh`, `astra db dsbulk`, `astra dotenv` and `astra db create-dotenv` need an AstraCS token. With a login profile they stop and list the profiles that hold one. `astra token get` still works with a login profile and notes that the token is a short-lived JWT.
