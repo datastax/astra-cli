@@ -114,7 +114,7 @@ astra setup
 
 The `astra config` subcommands can be further used to manage your configuration profiles.
 
-Alternatively, `astra login` signs you in through your browser (OAuth2 with PKCE), where you choose your organization and role, and saves the resulting session token as a profile.
+Alternatively, `astra login` signs you in through your browser (OAuth2 with PKCE), where you choose your organization and role, and saves the resulting session token as a profile. `astra auth-switch --profile <name>` makes another profile the default, and opens the browser to log in again if that profile's session token has expired, asking for the same scope and resource as before.
 
 Each profile holds one kind of credential:
 
@@ -613,6 +613,7 @@ The Astra CLI will now respect the `$XDG_DATA_HOME` and `$XDG_CONFIG_HOME` envir
     <li>consistent support of the `--output` flag across all commands–either a format is supported, or the command will error out before doing anything</li>
     <li>removed `astra-init` script in favor of the `astra compgen` command</li>
     <li>`astra login` is no longer an alias of `astra setup`; it now logs in through your browser (OAuth2 with PKCE), where you pick your organization and role, and stores the resulting session token in your `.astrarc`</li>
+    <li>new `astra auth-switch [--profile name]` makes a profile the default; if that profile's login token has expired, it opens the browser to log in again</li>
     <li>`setup` command has been completely rewritten and improved to be much more interactive and user-friendly</li>
     <li>fewer API calls will be made due to better internal caching and logic (commands may be much faster now!)</li>
     <li>fixed inconsistent shell coloring in places (--no-color now definitively works everywhere)</li>
