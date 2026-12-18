@@ -67,17 +67,10 @@ public class ConfigLogoutCmd extends AbstractConfigCmd<LogoutResult> {
 
         val lines = new ArrayList<String>();
         lines.add("Logged out. Removed %s %s from this machine.".formatted(noun, names));
-        lines.add("");
 
-        lines.add(switch (r.revocation()) {
-            case REVOKED -> "Refresh token revoked at the login server. Per the session-service source, the linked AstraCS token expires too.";
-            case FAILED -> "Refresh token: could not be revoked at the login server. The local login was removed, but the grant may still be active on the server.";
-            case NOT_ATTEMPTED -> "Refresh token: not revoked at the login server, no revocation endpoint is stored. The local login was removed, but the grant may still be active on the server.";
-        });
-
-        if (!r.revokedOnServer()) {
+        if (r.revokedOnServer()) {
             lines.add("");
-            lines.add("The access token stays valid until it expires.");
+            lines.add("Refresh token revoked at the login server. Per the session-service source, the linked AstraCS token expires too.");
         }
 
         return OutputAll.response(String.join("\n", lines), sequencedMapOf(
@@ -103,13 +96,8 @@ public class ConfigLogoutCmd extends AbstractConfigCmd<LogoutResult> {
             config(false),
             resolveProfileName(),
             (grant, token) -> {
-                try {
-                    new WebLoginClient(ctx, grant.tokenEndpoint(), grant.revokeEndpoint().orElse(null)).revoke(token, CLIENT_ID);
-                    ctx.log().debug("Logout: the server revoked the login");
-                } catch (RuntimeException e) {
-                    ctx.log().warn("Could not revoke the login at the server: ", (e instanceof AstraCliException) ? e.getMessage() : e.getClass().getSimpleName());
-                    throw e;
-                }
+                new WebLoginClient(ctx, grant.tokenEndpoint(), grant.revokeEndpoint().orElse(null)).revoke(token, CLIENT_ID);
+                ctx.log().debug("Logout: the server revoked the login");
             }
         );
     }

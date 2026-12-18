@@ -110,31 +110,17 @@ public class ConfigLogoutCmdTest {
     }
 
     @Test
-    void server_failed_says_the_grant_may_still_be_active_and_the_token_stays_valid() {
+    void a_failed_or_skipped_revoke_prints_nothing_about_it() {
         val cmd = cmd();
-        val result = new LoggedOut(List.of(WEB), Revocation.FAILED);
 
-        val text = render(cmd, result);
+        for (val revocation : List.of(Revocation.FAILED, Revocation.NOT_ATTEMPTED)) {
+            val text = render(cmd, new LoggedOut(List.of(WEB), revocation));
 
-        assertThat(text).contains("Logged out");
-        assertThat(text).contains("could not be revoked");
-        assertThat(text).contains("grant may still be active");
-        assertThat(text).contains("stays valid until it expires");
-        assertThat(text).doesNotContain("DevOps");
-    }
-
-    @Test
-    void no_endpoint_says_the_grant_may_still_be_active_and_the_token_stays_valid() {
-        val cmd = cmd();
-        val result = new LoggedOut(List.of(WEB), Revocation.NOT_ATTEMPTED);
-
-        val text = render(cmd, result);
-
-        assertThat(text).contains("Logged out");
-        assertThat(text).contains("no revocation endpoint is stored");
-        assertThat(text).contains("grant may still be active");
-        assertThat(text).contains("stays valid until it expires");
-        assertThat(text).doesNotContain("DevOps");
+            assertThat(text).contains("Logged out");
+            assertThat(text).doesNotContain("revoke");
+            assertThat(text).doesNotContain("still be active");
+            assertThat(text).doesNotContain("stays valid");
+        }
     }
 
     @Test
@@ -265,8 +251,8 @@ public class ConfigLogoutCmdTest {
     }
 
     @Test
-    void a_server_error_warns_and_still_removes_the_profile() throws IOException {
-        startServer(500);
+    void a_server_error_is_retried_then_silently_removes_the_profile() throws IOException {
+        val bodies = startServer(500);
         val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
         webLoginAgainstServer(config, "web");
 
@@ -274,11 +260,12 @@ public class ConfigLogoutCmdTest {
 
         assertThat(result).isEqualTo(new LoggedOut(List.of(WEB), Revocation.FAILED));
         assertThat(AstraConfig.readAstraConfigFile(ctx.get(), null, false).profiles()).isEmpty();
-        assertThat(stderr()).anyMatch(l -> l.contains("Could not revoke the login at the server") && l.contains("HTTP 500"));
+        assertThat(bodies).hasSize(3);
+        assertThat(stderr()).noneMatch(l -> l.contains("revoke"));
     }
 
     @Test
-    void an_unreachable_server_warns_and_still_removes_the_profile() throws IOException {
+    void an_unreachable_server_silently_removes_the_profile() throws IOException {
         startServer(200);
         val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
         webLoginAgainstServer(config, "web");
@@ -288,7 +275,7 @@ public class ConfigLogoutCmdTest {
 
         assertThat(result).isEqualTo(new LoggedOut(List.of(WEB), Revocation.FAILED));
         assertThat(AstraConfig.readAstraConfigFile(ctx.get(), null, false).profiles()).isEmpty();
-        assertThat(stderr()).anyMatch(l -> l.contains("Could not revoke the login at the server"));
+        assertThat(stderr()).noneMatch(l -> l.contains("revoke"));
     }
 
     private List<String> stderr() {
