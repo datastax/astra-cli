@@ -16,6 +16,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -33,6 +34,8 @@ public class WebLoginClientTest {
 
     private final List<Map<String, String>> requests = new ArrayList<>();
     private int status = 200;
+    private int revokeFailures = Integer.MAX_VALUE; // the revoke endpoint answers with `status` for this many requests, then 200
+    private String base;
     private String responseBody = "{}";
 
     @BeforeEach
@@ -49,11 +52,11 @@ public class WebLoginClientTest {
         });
         server.createContext("/v2/oauth/revoke", exchange -> {
             requests.add(parseForm(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
-            exchange.sendResponseHeaders(status, -1);
+            exchange.sendResponseHeaders(requests.size() <= revokeFailures ? status : 200, -1);
             exchange.close();
         });
         server.start();
-        val base = "http://127.0.0.1:" + server.getAddress().getPort();
+        base = "http://127.0.0.1:" + server.getAddress().getPort();
         client = new WebLoginClient(ctx.get(), base + "/v2/oauth/token", base + "/v2/oauth/revoke");
     }
 
@@ -157,6 +160,39 @@ public class WebLoginClientTest {
             .isInstanceOf(AstraCliException.class)
             .hasMessageContaining("HTTP 500")
             .hasMessageNotContaining("the-refresh-token");
+    }
+
+    @Test
+    void revoke_retries_a_server_error_and_stops_once_it_succeeds() {
+        client = new WebLoginClient(ctx.get(), base + "/v2/oauth/token", base + "/v2/oauth/revoke", List.of(Duration.ZERO, Duration.ZERO));
+        status = 503;
+        revokeFailures = 2;
+
+        client.revoke("the-refresh-token", "astra-cli");
+
+        assertThat(requests).hasSize(3);
+    }
+
+    @Test
+    void revoke_gives_up_after_the_last_retry() {
+        client = new WebLoginClient(ctx.get(), base + "/v2/oauth/token", base + "/v2/oauth/revoke", List.of(Duration.ZERO, Duration.ZERO));
+        status = 500;
+
+        assertThatThrownBy(() -> client.revoke("the-refresh-token", "astra-cli"))
+            .hasMessageContaining("HTTP 500");
+
+        assertThat(requests).hasSize(3);
+    }
+
+    @Test
+    void revoke_does_not_retry_a_rejected_request() {
+        client = new WebLoginClient(ctx.get(), base + "/v2/oauth/token", base + "/v2/oauth/revoke", List.of(Duration.ZERO, Duration.ZERO));
+        status = 400;
+
+        assertThatThrownBy(() -> client.revoke("the-refresh-token", "astra-cli"))
+            .hasMessageContaining("HTTP 400");
+
+        assertThat(requests).hasSize(1);
     }
 
     @Test

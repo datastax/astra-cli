@@ -14,6 +14,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -33,6 +34,16 @@ public class WebLoginClient {
         }
     }
 
+    /** A failure that may go away on its own, such as a network error or a 5xx answer, so the caller can try again. */
+    private static class TransientFailureException extends AstraCliException {
+        TransientFailureException(String message) {
+            super(IO_ISSUE, message);
+        }
+    }
+
+    /** How long to wait before each retry of a revoke, so a short outage does not leave the login active on the server. */
+    private static final List<Duration> REVOKE_RETRY_DELAYS = List.of(Duration.ofMillis(500), Duration.ofMillis(1500));
+
     /** Result of a refresh. {@code expiresIn} is null when the server sent none, and {@code refreshToken} is null if it sent none. */
     public record AccessToken(String token, @Nullable Long expiresIn, @Nullable String refreshToken) {
         @Override
@@ -45,12 +56,18 @@ public class WebLoginClient {
     private final @Nullable String tokenUrl;
     private final @Nullable String revokeUrl;
     private final HttpClient client;
+    private final List<Duration> revokeRetryDelays;
 
     /** Both URLs come from the authorization server's metadata. Each is null when it was not recorded or advertised. */
     public WebLoginClient(CliContext ctx, @Nullable String tokenUrl, @Nullable String revokeUrl) {
+        this(ctx, tokenUrl, revokeUrl, REVOKE_RETRY_DELAYS);
+    }
+
+    public WebLoginClient(CliContext ctx, @Nullable String tokenUrl, @Nullable String revokeUrl, List<Duration> revokeRetryDelays) {
         this.ctx = ctx;
         this.tokenUrl = tokenUrl;
         this.revokeUrl = revokeUrl;
+        this.revokeRetryDelays = revokeRetryDelays;
         this.client = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(20))
@@ -89,6 +106,8 @@ public class WebLoginClient {
     /**
      * Logs out on the server: revokes a refresh token (and with it the whole login) so it can no longer be used.
      *
+     * A network error, HTTP 429 or a 5xx answer is retried after a short wait; any other failure is not.
+     *
      * @throws AstraCliException if the server advertises no revocation endpoint or does not answer with HTTP 200
      */
     public void revoke(String token, String clientId) {
@@ -96,11 +115,37 @@ public class WebLoginClient {
             throw fail("The login server does not advertise a revocation endpoint.");
         }
 
-        val response = send(revokeUrl, Map.of("token", token, "client_id", clientId));
+        for (var retry = 0; ; retry++) {
+            try {
+                revokeOnce(token, clientId);
+                return;
+            } catch (TransientFailureException e) {
+                if (retry >= revokeRetryDelays.size()) {
+                    throw e;
+                }
 
-        if (response.statusCode() != 200) {
-            throw fail("The login server could not revoke the login (HTTP " + response.statusCode() + ").");
+                ctx.log().debug("WebLoginClient: revoke failed (", e.getMessage(), "), retrying");
+
+                try {
+                    Thread.sleep(revokeRetryDelays.get(retry));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
         }
+    }
+
+    private void revokeOnce(String token, String clientId) {
+        val response = send(revokeUrl, Map.of("token", token, "client_id", clientId));
+        val status = response.statusCode();
+
+        if (status == 200) {
+            return;
+        }
+
+        val message = "The login server could not revoke the login (HTTP " + status + ").";
+        throw (status == 429 || status >= 500) ? new TransientFailureException(markup(message)) : fail(message);
     }
 
     private JsonNode postForm(String url, Map<String, String> form) {
@@ -174,7 +219,7 @@ public class WebLoginClient {
             throw fail("The login was interrupted.");
         } catch (IOException e) {
             ctx.log().debug("WebLoginClient: network error reaching ", url, ": ", e.getMessage());
-            throw fail("Could not reach the login server.");
+            throw new TransientFailureException(markup("Could not reach the login server."));
         }
 
         ctx.log().debug("WebLoginClient: response HTTP ", String.valueOf(response.statusCode()));

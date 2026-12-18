@@ -18,6 +18,7 @@ import picocli.CommandLine.Command;
         ConfigLoginCmd.class,
         ConfigPathCmd.class,
         ConfigHomeCmd.class,
+        ConfigLogoutCmd.class,
     }
 )
 @Example(

@@ -3,6 +3,7 @@ package com.dtsx.astra.cli.operations;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
+import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
@@ -329,11 +330,18 @@ public class LoginOperation implements Operation<LoginResult> {
             .filter(name -> !name.equals(profileName))
             .toList();
 
+        // The login being replaced stays valid at the server until it is revoked. It is revoked with its own stored grant,
+        // because this login may have been made against a different login URL.
+        val replacedLogin = config.lookupProfile(profileName)
+            .filter(Profile::isSessionToken)
+            .map(old -> new ReplacedLogin(LogoutOperation.tokenToRevoke(config, profileName, old), config.lookupLoginGrant(profileName)));
+
         val exchange = doExchange(discovery.tokenEndpoint(), callback.code().get(), codeVerifier, redirectUri, resource);
         if (exchange.error() != null) {
             return new LoginError(exchange.error());
         }
 
+        final LoginSuccess success;
         try {
             val token = AstraToken.mkUnsafe(exchange.accessToken());
             val env = resource.map(DatabaseUrlUtils::environmentOf).orElse(AstraEnvironment.PROD);
@@ -359,11 +367,27 @@ public class LoginOperation implements Operation<LoginResult> {
                 }
             });
 
-            return new LoginSuccess(profileName, request.setAsDefault(), scope, grantedScope(exchange.accessToken(), exchange.scope()));
+            success = new LoginSuccess(profileName, request.setAsDefault(), scope, grantedScope(exchange.accessToken(), exchange.scope()));
         } catch (Exception e) {
             revokeAfterFailedSave(discovery, exchange);
             throw e;
         }
+
+        // Only now that the new login is saved: a failed revoke must not cost the user the new login, so it is not reported.
+        replacedLogin.ifPresent(this::revokeReplacedLogin);
+        return success;
+    }
+
+    /** The token and stored grant of the login that the new one replaces. */
+    private record ReplacedLogin(String token, Optional<LoginGrant> grant) {}
+
+    private void revokeReplacedLogin(ReplacedLogin replaced) {
+        val revocation = LogoutOperation.revoke(
+            (grant, token) -> new WebLoginClient(ctx, grant.tokenEndpoint(), grant.revokeEndpoint().orElse(null)).revoke(token, CLIENT_ID),
+            replaced.grant(),
+            replaced.token()
+        );
+        ctx.log().debug("Login: revoking the replaced login: ", revocation.name());
     }
 
     private Optional<LoginError> astraCsProfileError(AstraConfig config, ProfileName profileName) {
