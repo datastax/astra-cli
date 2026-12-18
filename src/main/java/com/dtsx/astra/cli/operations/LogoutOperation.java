@@ -63,20 +63,24 @@ public class LogoutOperation implements Operation<LogoutResult> {
             return new NotABrowserLogin(profileName);
         }
 
-        // read the key directly: a login saved without an expiry has a refresh token that lookupWebLogin does not return
-        val tokenToRevoke = config.lookupSection(profileName.unwrap())
-            .flatMap((section) -> section.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))
-            .filter((token) -> !token.isBlank())
-            .orElseGet(() -> profile.token().unsafeUnwrap());
-
-        val revocation = revoke(config.lookupLoginGrant(profileName), tokenToRevoke);
+        val revocation = revoke(revokeCall, config.lookupLoginGrant(profileName), tokenToRevoke(config, profileName, profile));
 
         config.modify((c) -> sharing.forEach(c::deleteProfile));
 
         return new LoggedOut(sharing, revocation);
     }
 
-    private Revocation revoke(Optional<LoginGrant> grant, String token) {
+    /** The token that ends the browser login saved under this profile: its refresh token, or its access token if it has none. */
+    public static String tokenToRevoke(AstraConfig config, ProfileName profileName, Profile profile) {
+        // read the key directly: a login saved without an expiry has a refresh token that lookupWebLogin does not return
+        return config.lookupSection(profileName.unwrap())
+            .flatMap((section) -> section.lookupKey(AstraConfig.REFRESH_TOKEN_KEY))
+            .filter((token) -> !token.isBlank())
+            .orElseGet(() -> profile.token().unsafeUnwrap());
+    }
+
+    /** Calls {@code revokeCall} with the stored grant and token, and says what happened; a failing call becomes {@link Revocation#FAILED}, not an exception. */
+    public static Revocation revoke(BiConsumer<LoginGrant, String> revokeCall, Optional<LoginGrant> grant, String token) {
         if (grant.isEmpty() || grant.get().revokeEndpoint().isEmpty()) {
             return Revocation.NOT_ATTEMPTED;
         }

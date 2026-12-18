@@ -134,6 +134,7 @@ astra config login [--name <profile>] [--no-default] [--database <endpoint>] [--
 - The login server is found from the host of the login URL (`ASTRA_LOGIN_URL`, or the production login by default). The CLI reads that host's metadata from `/.well-known/oauth-authorization-server` (falling back to `/.well-known/openid-configuration`) and refuses metadata whose `issuer` is not exactly that host.
 - The authorize, token and revocation endpoints come from the metadata. They must use `https` and be on the same host as the login URL.
 - The access token, its refresh token and its expiry are stored in the profile in your `.astrarc`.
+- Logging in again under a profile that already holds a browser login saves the new login first, then revokes the old one at the revocation endpoint stored with it (and not the new login's), like `astra config logout` does. If that revoke fails, the new login is still saved and nothing is printed; the old login then stays valid until it expires.
 
 ### Token renewal
 
