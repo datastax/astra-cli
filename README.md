@@ -137,6 +137,12 @@ astra config login [--name <profile>] [-d/--default] [--database <endpoint>] [--
 - The authorize, token and revocation endpoints come from the metadata. They must use `https` and be on the same host as the login URL.
 - The access token, its refresh token and its expiry are stored in the profile in your `.astrarc`.
 
+### Token renewal
+
+Login tokens are valid for about one hour (per the session-service source). Before a command runs, the CLI renews a login token that has less than 60 seconds left, using the refresh token and the token endpoint stored at login. A command that keeps running, such as one waiting for a database to become active, renews the token again when it is about to expire, and retries once if the server refuses the token. `astra db data-api` (including the Python and JS shells) renews a token with less than 10 minutes left, because the token is embedded in the script it starts and nothing renews it while the shell runs. A shell open for longer than the token lifetime starts failing; start a new one.
+
+Renewal does not widen the grant: per the session-service source, the login server re-issues the scope recorded at login. If a command needs more, log in again with `--scope`. If the login server rejects the refresh token (expired or revoked), the command stops and tells you to log in again, even if the access token is still valid. For any other renewal failure the command stops only when the token has expired. Profiles saved before the grant was recorded have no stored token endpoint; log in again.
+
 ### Commands that need an AstraCS token
 
 `astra db cqlsh`, `astra db dsbulk`, `astra dotenv` and `astra db create-dotenv` need an AstraCS token. With a login profile they stop and list the profiles that hold one. `astra token get` still works with a login profile and notes that the token is a short-lived JWT.

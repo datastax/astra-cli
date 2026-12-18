@@ -7,6 +7,7 @@ import com.datastax.astra.client.core.options.DataAPIClientOptions;
 import com.datastax.astra.client.databases.Database;
 import com.datastax.astra.client.databases.DatabaseOptions;
 import com.dtsx.astra.cli.core.CliContext;
+import com.dtsx.astra.cli.core.config.TokenSource;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.exceptions.internal.db.DbNotFoundException;
 import com.dtsx.astra.cli.core.exceptions.internal.pcu.PcuGroupNotFoundException;
@@ -36,19 +37,24 @@ import static com.dtsx.astra.cli.core.output.ExitCode.UNIQUENESS_ISSUE;
 @RequiredArgsConstructor
 public class APIProviderImpl implements APIProvider {
     private final CliContext ctx;
-    private final AstraToken token;
+    private final TokenSource tokenSource;
     private final AstraEnvironment env;
     private final DbCache dbCache;
     private final PcuCache pcuCache;
 
     @Override
+    public TokenSource tokenSource() {
+        return tokenSource;
+    }
+
+    @Override
     public AstraOpsClient astraOpsClient() {
-        return new AstraOpsClient(token.unsafeUnwrap(), env);
+        return new AstraOpsClient(tokenSource.get().unsafeUnwrap(), env);
     }
 
     @Override
     public PCUGroupsOpsClient pcuGroupsClient() {
-        return new PCUGroupsOpsClient(token.unsafeUnwrap(), env);
+        return new PCUGroupsOpsClient(tokenSource.get().unsafeUnwrap(), env);
     }
 
     @Override
@@ -63,7 +69,7 @@ public class APIProviderImpl implements APIProvider {
 
     @Override
     public Database dataApiDatabase(KeyspaceRef ksRef) {
-        return dataApiClient().getDatabase(resolveDbId(ksRef.db()), resolveDbRegion(ksRef.db()), new DatabaseOptions().keyspace(ksRef.name()).token(token.unsafeUnwrap()));
+        return dataApiClient().getDatabase(resolveDbId(ksRef.db()), resolveDbRegion(ksRef.db()), new DatabaseOptions().keyspace(ksRef.name()).token(tokenSource.get().unsafeUnwrap()));
     }
 
     @Override
@@ -86,7 +92,7 @@ public class APIProviderImpl implements APIProvider {
                 ? DataAPIDestination.ASTRA_TEST
                 : throwCantUseLocalWithDataApi();
 
-        return new DataAPIClient(token.unsafeUnwrap(), new DataAPIClientOptions().destination(destination));
+        return new DataAPIClient(tokenSource.get().unsafeUnwrap(), new DataAPIClientOptions().destination(destination));
     }
 
     private DataAPIDestination throwCantUseLocalWithDataApi() {
