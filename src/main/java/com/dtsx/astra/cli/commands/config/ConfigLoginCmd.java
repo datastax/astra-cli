@@ -34,12 +34,16 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
     }
 )
 @Example(
-    comment = "Log in via browser (default)",
+    comment = "Log in via browser (when no default profile exists)",
     command = "${cli.name} config login"
 )
 @Example(
     comment = "Log in and save under a named profile",
     command = "${cli.name} config login --name my-org"
+)
+@Example(
+    comment = "Log in and set the profile as the default profile",
+    command = "${cli.name} config login --name my-org --default"
 )
 @Example(
     comment = "Log in and request a specific database",
@@ -48,16 +52,16 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
 public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
     @Option(
         names = { "--name" },
-        description = "Profile name to create or overwrite. Defaults to 'default'.",
+        description = "Profile name to create or overwrite. When omitted, writes to 'default' only if no default profile exists yet.",
         paramLabel = "NAME"
     )
     public Optional<ProfileName> $name = Optional.empty();
 
     @Option(
-        names = { "--no-default" },
-        description = "Do not set this profile as the default profile."
+        names = { "-d", "--default" },
+        description = "Set the created profile as the default profile. Same as 'config use <profile>'"
     )
-    public boolean $noDefault = false;
+    public boolean $setDefault = false;
 
     @Option(
         names = { "--database" },
@@ -100,7 +104,7 @@ public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Override
     protected Operation<LoginResult> mkOperation() {
-        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, !$noDefault, $resource, $database, $scope), ShellUtils::openURL);
+        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, $setDefault, $resource, $database, $scope), ShellUtils::openURL);
     }
 
     private OutputHuman handleSuccess(LoginOperation.LoginSuccess s) {
@@ -128,10 +132,14 @@ public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
             );
         });
 
-        return OutputHuman.response(String.join("\n", lines), List.of(
-            new Hint("Try it out!", "${cli.name} db list"),
-            new Hint("Manage your profiles", "${cli.name} config list")
-        ));
+        val hints = new ArrayList<Hint>();
+        if (!s.isDefault()) {
+            hints.add(new Hint("Set it as the default profile:", "${cli.name} config use '" + s.profileName().unwrap() + "'"));
+        }
+        hints.add(new Hint("Try it out!", "${cli.name} db list"));
+        hints.add(new Hint("Manage your profiles", "${cli.name} config list"));
+
+        return OutputHuman.response(String.join("\n", lines), hints);
     }
 
     private OutputHuman handleCancelled() {
@@ -139,6 +147,6 @@ public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
     }
 
     private OutputHuman handleError(LoginOperation.LoginError e) {
-        throw new AstraCliException(ILLEGAL_OPERATION, "@|bold,red Login error:|@ " + e.message());
+        throw new AstraCliException(e.exitCode(), "@|bold,red Login error:|@ " + e.message(), e.hints());
     }
 }

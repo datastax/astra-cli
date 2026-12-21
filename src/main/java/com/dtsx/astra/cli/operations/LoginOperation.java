@@ -6,6 +6,8 @@ import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.output.ExitCode;
+import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
 import com.dtsx.astra.cli.utils.DatabaseUrlUtils;
 import com.dtsx.astra.cli.utils.JsonUtils;
@@ -137,13 +139,40 @@ public class LoginOperation implements Operation<LoginResult> {
     /** The browser step was not completed in time, or the thread was interrupted. */
     public record LoginCancelled() implements LoginResult {}
     /** Login failed; {@code message} says why and is safe to show to the user. */
-    public record LoginError(String message) implements LoginResult {}
+    public record LoginError(String message, List<Hint> hints, ExitCode exitCode) implements LoginResult {
+        public LoginError(String message) {
+            this(message, List.of(), ExitCode.ILLEGAL_OPERATION);
+        }
+
+        public LoginError(String message, List<Hint> hints) {
+            this(message, hints, ExitCode.ILLEGAL_OPERATION);
+        }
+    }
 
     /** What the loopback server captured from the browser redirect. */
     private record CallbackParams(Optional<String> code, Optional<String> state, Optional<String> error, Optional<String> errorDescription, Optional<String> iss) {}
 
     @Override
     public LoginResult execute() {
+        val config = AstraConfig.readAstraConfigFile(ctx, null, true);
+        val configFileOpt = config.backingFile().equals(AstraConfig.resolveDefaultAstraConfigFile(ctx))
+            ? ""
+            : " -cf " + config.backingFile();
+
+        if (request.profileName().isEmpty() && config.profileExists(ProfileName.DEFAULT)) {
+            return new LoginError(
+                "A default profile already exists in the configuration file. Please provide a profile name with --name <profile>.",
+                List.of(new Hint("Log in with a profile name:", "${cli.name} config login --name <profile>" + configFileOpt)),
+                ExitCode.VALIDATION_ISSUE
+            );
+        }
+
+        val profileName = request.profileName().orElse(ProfileName.DEFAULT);
+        val astraCsError = astraCsProfileError(config, profileName);
+        if (astraCsError.isPresent()) {
+            return astraCsError.get();
+        }
+
         // RFC 8707: request the database via the resource parameter, sent on both the authorization
         // and the token request. The user's choices in the browser decide what the token is granted; the CLI does not control it.
         final Optional<String> resource;
@@ -156,12 +185,6 @@ public class LoginOperation implements Operation<LoginResult> {
         val scope = request.scope()
             .map(s -> String.join(" ", s.trim().split("\\s+")))
             .filter(s -> !s.isEmpty());
-
-        val profileName = request.profileName().orElse(ProfileName.DEFAULT);
-        val astraCsError = astraCsProfileError(AstraConfig.readAstraConfigFile(ctx, null, true), profileName);
-        if (astraCsError.isPresent()) {
-            return astraCsError.get();
-        }
 
         val issuer = issuerUrl();
         ctx.log().debug("Login: profile=", profileName.unwrap(), " issuer=", issuer,
@@ -362,12 +385,13 @@ public class LoginOperation implements Operation<LoginResult> {
                 modCtx.createWebProfile(profileName, token, exchange.refreshToken(), expiresAt, env);
                 modCtx.setLoginGrant(profileName, grant);
                 copiesOfReplacedLogin.forEach(copy -> modCtx.copyProfile(profileName, copy));
-                if (request.setAsDefault()) {
+                if (request.setAsDefault() && !profileName.isDefault()) {
                     modCtx.setDefault(profileName);
                 }
             });
 
-            success = new LoginSuccess(profileName, request.setAsDefault(), scope, grantedScope(exchange.accessToken(), exchange.scope()));
+            val isDefault = profileName.isDefault() || request.setAsDefault();
+            success = new LoginSuccess(profileName, isDefault, scope, grantedScope(exchange.accessToken(), exchange.scope()));
         } catch (Exception e) {
             revokeAfterFailedSave(discovery, exchange);
             throw e;
@@ -405,7 +429,7 @@ public class LoginOperation implements Operation<LoginResult> {
                     .anyMatch(p -> !p.isDefault() && p.token().equals(defaultProfile.get().token()));
                 if (!tokenDuplicateExists) {
                     return Optional.of(new LoginError("Profile 'default' holds an AstraCS token (ASTRA_DB_APPLICATION_TOKEN), which login does not overwrite. "
-                        + "Use --no-default to log in without overwriting the default profile."));
+                        + "Omit --default to log in without overwriting the default profile."));
                 }
             }
         }

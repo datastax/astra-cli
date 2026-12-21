@@ -67,4 +67,22 @@ public class ConfigLoginCmdScopeOutputTest {
         assertThat(text).contains("different scope");
         assertThat(text).doesNotContain("Error");
     }
+
+    @Test
+    void non_default_profile_includes_config_use_hint_and_created_message() {
+        val text = render(new LoginSuccess(WEB, false, Optional.empty(), Optional.empty()));
+
+        assertThat(text).contains("Profile").contains("successfully created.");
+        assertThat(text).doesNotContain("and set as default");
+        assertThat(text).contains("Set it as the default profile:");
+        assertThat(text).contains("config use 'web'");
+    }
+
+    @Test
+    void default_profile_includes_created_and_set_as_default_message_and_no_use_hint() {
+        val text = render(new LoginSuccess(ProfileName.DEFAULT, true, Optional.empty(), Optional.empty()));
+
+        assertThat(text).contains("Profile").contains("successfully created and set as default.");
+        assertThat(text).doesNotContain("config use 'default'");
+    }
 }

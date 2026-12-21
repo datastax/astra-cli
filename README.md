@@ -126,9 +126,11 @@ Each profile holds one kind of credential:
 ### Logging in with the browser
 
 ```bash
-astra config login [--name <profile>] [--no-default] [--database <endpoint>] [--scope "<scopes>"]
+astra config login [--name <profile>] [-d/--default] [--database <endpoint>] [--scope "<scopes>"]
 ```
 
+- When no profile named `default` exists yet, `astra config login` saves to `default`. When a `default` profile already exists, `--name <profile>` is required.
+- Pass `-d` / `--default` to set the created profile as the default profile.
 - The organization and role are chosen in the browser. There is no role flag.
 - `--database <endpoint>` sends the database URL as the RFC 8707 `resource`. `--scope` sends a space-delimited scope. These are requests: your choices in the browser decide what the token is granted.
 - The login server is found from the host of the login URL (`ASTRA_LOGIN_URL`, or the production login by default). The CLI reads that host's metadata from `/.well-known/oauth-authorization-server` (falling back to `/.well-known/openid-configuration`) and refuses metadata whose `issuer` is not exactly that host.
