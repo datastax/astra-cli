@@ -207,7 +207,7 @@ public class ConfigLogoutCmdTest {
         val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
         webLogin(config, "web");
         config.modify(c -> c.setLoginGrant(WEB, new LoginGrant(
-            Optional.empty(), Optional.empty(), Optional.empty(), List.of(),
+            Optional.empty(), List.of(), Optional.empty(), List.of(),
             "https://auth.example/oauth/authorize", "https://auth.example/oauth/token", Optional.empty()
         )));
 
@@ -299,7 +299,7 @@ public class ConfigLogoutCmdTest {
         val base = "http://127.0.0.1:" + server.getAddress().getPort() + "/v2/oauth";
         webLogin(config, name);
         config.modify(c -> c.setLoginGrant(ProfileName.mkUnsafe(name), new LoginGrant(
-            Optional.empty(), Optional.empty(), Optional.empty(), List.of(),
+            Optional.empty(), List.of(), Optional.empty(), List.of(),
             base + "/authorize", base + "/token", Optional.of(base + "/revoke")
         )));
     }

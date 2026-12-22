@@ -14,9 +14,11 @@ import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
+import lombok.SneakyThrows;
 import lombok.val;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Files;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -59,13 +61,26 @@ public class LogoutOperationTest {
     private void webLogin(AstraConfig config, String name, String refresh, AstraEnvironment env) {
         webLoginWithoutGrant(config, name, refresh, env);
         config.modify((c) -> c.setLoginGrant(ProfileName.mkUnsafe(name), new LoginGrant(
-            Optional.empty(), Optional.empty(), Optional.empty(), List.of(),
+            Optional.empty(), List.of(), Optional.empty(), List.of(),
             "https://auth.example/session-service/v2/oauth/authorize", "https://auth.example/session-service/v2/oauth/token", Optional.of(REVOKE_ENDPOINT)
         )));
     }
 
     private void webLoginWithoutGrant(AstraConfig config, String name, String refresh, AstraEnvironment env) {
         config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe(name), AstraToken.mkUnsafe(JWT), refresh, EXPIRES_AT, env));
+    }
+
+    /** A browser login with a stored grant but only the given token keys, as a hand-edited config file could hold; login itself always stores a refresh token and an expiry. */
+    @SneakyThrows
+    private AstraConfig configWithPartialWebLogin(String tokenKeys) {
+        val path = ctx.get().path(".astrarc");
+        Files.writeString(path, "[web]\nASTRA_SESSION_TOKEN=" + JWT + "\n" + tokenKeys + "\n");
+        val config = AstraConfig.readAstraConfigFile(ctx.get(), path, false);
+        config.modify((c) -> c.setLoginGrant(WEB, new LoginGrant(
+            Optional.empty(), List.of(), Optional.empty(), List.of(),
+            "https://auth.example/session-service/v2/oauth/authorize", "https://auth.example/session-service/v2/oauth/token", Optional.of(REVOKE_ENDPOINT)
+        )));
+        return config;
     }
 
     @Test
@@ -112,8 +127,7 @@ public class LogoutOperationTest {
 
     @Test
     void revokes_the_access_token_when_there_is_no_refresh_token() {
-        val config = config();
-        webLogin(config, "web", null, AstraEnvironment.PROD);
+        val config = configWithPartialWebLogin("ASTRA_TOKEN_EXPIRES_AT=" + EXPIRES_AT.getEpochSecond());
 
         op(config).execute();
 
@@ -154,12 +168,7 @@ public class LogoutOperationTest {
 
     @Test
     void revokes_the_refresh_token_of_a_login_saved_without_an_expiry() {
-        val config = config();
-        config.modify((c) -> c.createWebProfile(WEB, AstraToken.mkUnsafe(JWT), "the-refresh", null, AstraEnvironment.PROD));
-        config.modify((c) -> c.setLoginGrant(WEB, new LoginGrant(
-            Optional.empty(), Optional.empty(), Optional.empty(), List.of(),
-            "https://auth.example/session-service/v2/oauth/authorize", "https://auth.example/session-service/v2/oauth/token", Optional.of(REVOKE_ENDPOINT)
-        )));
+        val config = configWithPartialWebLogin("ASTRA_REFRESH_TOKEN=the-refresh");
 
         op(config).execute();
 

@@ -106,7 +106,7 @@ public class AstraConfigTest {
 
         private static final AstraConfig.LoginGrant GRANT = new AstraConfig.LoginGrant(
             Optional.of("db:read"),
-            Optional.of("https://db.apps.astra.datastax.com"),
+            List.of("https://db.apps.astra.datastax.com"),
             Optional.of("db:read"),
             List.of("https://db.apps.astra.datastax.com/other", "https://second.example"),
             "https://auth.example/authorize",
@@ -179,11 +179,21 @@ public class AstraConfigTest {
             assertThat(section.lookupKey(AstraConfig.TOKEN_KEY)).isEmpty();
         }
 
+        /** A profile with no stored expiry, as a hand-edited config file could hold; login itself always stores one. */
+        @SneakyThrows
+        private AstraConfig readProfileWithoutStoredExpiry(String sessionToken) {
+            val path = ctx.get().path(".astrarc");
+            Files.writeString(path, """
+                [work]
+                ASTRA_SESSION_TOKEN=%s
+                ASTRA_REFRESH_TOKEN=refresh-a
+                """.formatted(sessionToken));
+            return AstraConfig.readAstraConfigFile(ctx.get(), path, false);
+        }
+
         @Test
         public void a_login_without_a_stored_expiry_takes_it_from_the_access_token() {
-            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
-            val jwt = JwtUtilsTest.jwtWithPayload("{\"exp\":2000000000}");
-            config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(jwt), "refresh-a", null, AstraEnvironment.PROD));
+            val config = readProfileWithoutStoredExpiry(JwtUtilsTest.jwtWithPayload("{\"exp\":2000000000}"));
 
             assertThat(config.lookupWebLogin(ProfileName.mkUnsafe("work"))).hasValueSatisfying(l -> assertThat(l.expiresAt()).isEqualTo(EXPIRES_AT));
         }
@@ -199,8 +209,7 @@ public class AstraConfigTest {
 
         @Test
         public void a_login_with_no_stored_expiry_and_no_exp_in_the_access_token_cannot_be_renewed() {
-            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
-            config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), "refresh-a", null, AstraEnvironment.PROD));
+            val config = readProfileWithoutStoredExpiry(JWT);
 
             assertThat(config.lookupWebLogin(ProfileName.mkUnsafe("work"))).isEmpty();
         }

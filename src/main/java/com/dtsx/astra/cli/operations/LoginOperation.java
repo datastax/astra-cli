@@ -45,12 +45,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import static com.dtsx.astra.cli.core.config.WebLoginRefresher.CLIENT_ID;
 
 /**
  * Logs the user in through the browser so the CLI gets a short-lived OAuth token instead of a static AstraCS token.
- * The result is a profile in the config file holding the access token and, when the server issues them, its refresh token and expiry.
+ * The result is a profile in the config file holding the access token, its refresh token and its expiry.
  * <p>
  * Uses the OAuth 2.0 Authorization Code flow with PKCE (RFC 7636, S256) and a loopback redirect (RFC 8252):
  *
@@ -118,8 +119,8 @@ public class LoginOperation implements Operation<LoginResult> {
      * @param loginBaseUrl Overrides the login URL (otherwise {@code ASTRA_LOGIN_URL}, then the production login); its origin is the issuer the authorization server metadata must match.
      * @param profileName  Profile to create or overwrite. Empty means {@code default}.
      * @param setAsDefault Whether the new profile also becomes the default profile.
-     * @param resource     RFC 8707 resource indicator to send. Overrides the one derived from {@code database}; with neither, no resource is sent.
-     * @param database     Database endpoint to request; the database URL derived from it is sent as the {@code resource}.
+     * @param resource     RFC 8707 resource indicator to send. Overrides the ones derived from {@code database}; with neither, no resource is sent.
+     * @param database     Database endpoints to request; the database URL derived from each is sent as a {@code resource}.
      * @param scope        Space-delimited scope to request; when empty no {@code scope} is sent and the role picked on the consent page decides.
      *                     There is no role option: the session-service reads no role on authorize.
      */
@@ -128,7 +129,7 @@ public class LoginOperation implements Operation<LoginResult> {
         Optional<ProfileName> profileName,
         boolean setAsDefault,
         Optional<String> resource,
-        Optional<String> database,
+        List<String> database,
         Optional<String> scope
     ) {}
 
@@ -173,11 +174,14 @@ public class LoginOperation implements Operation<LoginResult> {
             return astraCsError.get();
         }
 
-        // RFC 8707: request the database via the resource parameter, sent on both the authorization
+        // RFC 8707: request the databases via the resource parameter, repeated once per database and sent on both the authorization
         // and the token request. The user's choices in the browser decide what the token is granted; the CLI does not control it.
-        final Optional<String> resource;
+        final List<String> resources;
+        final AstraEnvironment env;
         try {
-            resource = request.resource().or(() -> request.database().map(DatabaseUrlUtils::databaseUrl));
+            resources = request.resource().map(List::of)
+                .orElseGet(() -> request.database().stream().map(DatabaseUrlUtils::databaseUrl).distinct().toList());
+            env = environmentOf(resources);
         } catch (IllegalArgumentException e) {
             return new LoginError(e.getMessage());
         }
@@ -188,7 +192,7 @@ public class LoginOperation implements Operation<LoginResult> {
 
         val issuer = issuerUrl();
         ctx.log().debug("Login: profile=", profileName.unwrap(), " issuer=", issuer,
-            " resource=", resource.orElse("<none>"), " scope=", scope.orElse("<none>"));
+            " resource=", resources.isEmpty() ? "<none>" : String.join(" ", resources), " scope=", scope.orElse("<none>"));
 
         final Discovery discovery;
         try {
@@ -270,25 +274,22 @@ public class LoginOperation implements Operation<LoginResult> {
                 + "&code_challenge=" + enc(codeChallenge)
                 + "&code_challenge_method=S256"
                 + scope.map(s -> "&scope=" + enc(s)).orElse("")
-                + resource.map(r -> "&resource=" + enc(r)).orElse("");
+                + resourceParams(resources);
 
             ctx.log().debug("Login: authorize request redirect_uri=", redirectUri, " scope=", scope.orElse("<none>"),
-                " resource=", resource.orElse("<none>"), " code_challenge_method=S256");
+                " resource=", resources.isEmpty() ? "<none>" : String.join(" ", resources), " code_challenge_method=S256");
 
-            val probeError = probeAuthorize(authorizeUrl);
-            if (probeError.isPresent()) {
-                return new LoginError(probeError.get());
-            }
-
-            if (resource.isEmpty()) {
-                ctx.console().println("Note: no --database was given, so no database is requested on the login. Your choices in the browser decide what the token is granted.");
-                ctx.console().println("To request a database, run login again with --database <endpoint>.");
+            if (resources.isEmpty()) {
+                ctx.console().println("Note: no --db-endpoint was given, so no database is requested on the login. Your choices in the browser decide what the token is granted.");
+                ctx.console().println("To request a database, run login again with --db-endpoint <endpoint>.");
                 ctx.console().println();
             }
 
             ctx.console().println("Opening browser to complete login...");
             ctx.console().println("If a browser window does not open, visit:");
             ctx.console().println("  " + authorizeUrl);
+            ctx.console().println();
+            ctx.console().println("Waiting for you to finish logging in in the browser (press Ctrl+C to cancel; this times out in " + TIMEOUT_SECONDS / 60 + " minutes)...");
             ctx.console().println();
 
             openBrowser.accept(authorizeUrl);
@@ -297,7 +298,7 @@ public class LoginOperation implements Operation<LoginResult> {
                 return new LoginCancelled();
             }
 
-            result = completeLogin(callbackHolder.get(), discovery, expectedState, codeVerifier, redirectUri, scope, resource, profileName);
+            result = completeLogin(callbackHolder.get(), discovery, expectedState, codeVerifier, redirectUri, scope, resources, env, profileName);
             return result;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -317,7 +318,8 @@ public class LoginOperation implements Operation<LoginResult> {
         String codeVerifier,
         String redirectUri,
         Optional<String> scope,
-        Optional<String> resource,
+        List<String> resources,
+        AstraEnvironment env,
         ProfileName profileName
     ) {
         // RFC 9207: check the issuer before trusting anything else in the response, including error parameters.
@@ -359,7 +361,7 @@ public class LoginOperation implements Operation<LoginResult> {
             .filter(Profile::isSessionToken)
             .map(old -> new ReplacedLogin(LogoutOperation.tokenToRevoke(config, profileName, old), config.lookupLoginGrant(profileName)));
 
-        val exchange = doExchange(discovery.tokenEndpoint(), callback.code().get(), codeVerifier, redirectUri, resource);
+        val exchange = doExchange(discovery.tokenEndpoint(), callback.code().get(), codeVerifier, redirectUri, resources);
         if (exchange.error() != null) {
             return new LoginError(exchange.error());
         }
@@ -367,12 +369,11 @@ public class LoginOperation implements Operation<LoginResult> {
         final LoginSuccess success;
         try {
             val token = AstraToken.mkUnsafe(exchange.accessToken());
-            val env = resource.map(DatabaseUrlUtils::environmentOf).orElse(AstraEnvironment.PROD);
-            val expiresAt = exchange.expiresIn() != null ? Instant.now().plusSeconds(exchange.expiresIn()) : null;
+            val expiresAt = Instant.now().plusSeconds(exchange.expiresIn());
 
             val grant = new LoginGrant(
                 scope,
-                resource,
+                resources,
                 grantedScope(exchange.accessToken(), exchange.scope()),
                 JwtUtils.audiences(exchange.accessToken()),
                 discovery.authorizationEndpoint(),
@@ -439,7 +440,7 @@ public class LoginOperation implements Operation<LoginResult> {
 
     /** The server has issued a token that will not be saved, so revoke it, and say so when that is not possible. */
     private void revokeAfterFailedSave(Discovery discovery, ExchangeOutcome exchange) {
-        val tokenToRevoke = exchange.refreshToken() != null ? exchange.refreshToken() : exchange.accessToken();
+        val tokenToRevoke = exchange.refreshToken();
 
         if (discovery.revocationEndpoint() == null) {
             ctx.log().warn("The login profile could not be saved, and the login server does not advertise a revocation endpoint, so the token it issued stays valid until it expires.");
@@ -579,55 +580,25 @@ public class LoginOperation implements Operation<LoginResult> {
         return discovery;
     }
 
-    /**
-     * Sends the authorize request without following redirects. A redirect means the server accepted the request and the
-     * browser can take over. Anything else would leave the CLI waiting for a callback that never arrives.
-     */
-    private Optional<String> probeAuthorize(String authorizeUrl) {
-        try {
-            @Cleanup val httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
-            val httpReq = HttpRequest.newBuilder(URI.create(authorizeUrl))
-                .timeout(Duration.ofSeconds(15))
-                .GET()
-                .build();
-            val httpResp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
-            ctx.log().debug("Login: authorize probe HTTP ", String.valueOf(httpResp.statusCode()));
-            if (httpResp.statusCode() >= 300 && httpResp.statusCode() < 400) {
-                return Optional.empty();
-            }
-            val detail = httpResp.body().lines().findFirst().map(String::strip).orElse("");
-            return Optional.of("The login server rejected the authorization request (HTTP " + httpResp.statusCode() + ")"
-                + (detail.isEmpty() ? "" : ": " + detail) + ".");
-        } catch (IOException | IllegalArgumentException e) {
-            return Optional.of("Could not reach the login server: " + e.getMessage());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return Optional.of("Login was interrupted.");
-        }
-    }
-
     // -----------------------------------------------------------------------------------------
     // Back-channel token exchange
     // -----------------------------------------------------------------------------------------
 
-    /** Exactly one of {@code accessToken} / {@code error} is non-null. {@code scope} is the token response's, when it has one. */
-    private record ExchangeOutcome(String accessToken, String refreshToken, Long expiresIn, String scope, String error) {
-        static ExchangeOutcome ok(String accessToken, String refreshToken, Long expiresIn, String scope) { return new ExchangeOutcome(accessToken, refreshToken, expiresIn, scope, null); }
-        static ExchangeOutcome failure(String error) { return new ExchangeOutcome(null, null, null, null, error); }
+    /** On success {@code accessToken}, {@code refreshToken} and {@code expiresIn} are set and {@code error} is null; on failure only {@code error} is set. {@code scope} is the token response's, when it has one. */
+    private record ExchangeOutcome(String accessToken, String refreshToken, long expiresIn, String scope, String error) {
+        static ExchangeOutcome ok(String accessToken, String refreshToken, long expiresIn, String scope) { return new ExchangeOutcome(accessToken, refreshToken, expiresIn, scope, null); }
+        static ExchangeOutcome failure(String error) { return new ExchangeOutcome(null, null, 0, null, error); }
     }
 
-    private ExchangeOutcome doExchange(String tokenEndpoint, String code, String codeVerifier, String redirectUri, Optional<String> resource) {
+    private ExchangeOutcome doExchange(String tokenEndpoint, String code, String codeVerifier, String redirectUri, List<String> resources) {
         val form = "grant_type=authorization_code"
             + "&code=" + enc(code)
             + "&code_verifier=" + enc(codeVerifier)
             + "&client_id=" + enc(CLIENT_ID)
             + "&redirect_uri=" + enc(redirectUri)
-            + resource.map(r -> "&resource=" + enc(r)).orElse("");
+            + resourceParams(resources);
 
-        ctx.log().debug("Login: POST ", tokenEndpoint, " grant_type=authorization_code resource=", resource.orElse("<none>"));
+        ctx.log().debug("Login: POST ", tokenEndpoint, " grant_type=authorization_code resource=", resources.isEmpty() ? "<none>" : String.join(" ", resources));
         try {
             @Cleanup val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
             val httpReq = HttpRequest.newBuilder()
@@ -663,16 +634,18 @@ public class LoginOperation implements Operation<LoginResult> {
                 return ExchangeOutcome.failure("Token exchange succeeded but the response had no access_token.");
             }
 
-            val refreshToken = body.hasNonNull("refresh_token") && !body.path("refresh_token").asText().isBlank()
-                ? body.path("refresh_token").asText()
-                : null;
-            val expiresIn = body.hasNonNull("expires_in") && body.path("expires_in").isNumber()
-                ? body.path("expires_in").asLong()
-                : null;
+            // The login server always issues both; without them the profile could not be renewed, so treat the response as invalid.
+            val refreshToken = body.path("refresh_token").asText("");
+            if (refreshToken.isBlank()) {
+                return ExchangeOutcome.failure("Token exchange succeeded but the response had no refresh_token.");
+            }
+            if (!body.path("expires_in").isNumber()) {
+                return ExchangeOutcome.failure("Token exchange succeeded but the response had no expires_in.");
+            }
+            val expiresIn = body.path("expires_in").asLong();
 
             ctx.log().debug("Login: token response scope=", body.path("scope").asText("<not reported>"),
-                " expires_in=", String.valueOf(expiresIn),
-                " refresh_token=", refreshToken != null ? "present" : "absent");
+                " expires_in=", String.valueOf(expiresIn), " refresh_token=present");
             logTokenClaims(accessToken);
 
             return ExchangeOutcome.ok(accessToken, refreshToken, expiresIn, nonBlank(body.path("scope").asText("")).orElse(null));
@@ -730,6 +703,20 @@ public class LoginOperation implements Operation<LoginResult> {
             // not a readable JWT; the token response's scope is the only source left
         }
         return nonBlank(responseScope);
+    }
+
+    /** One {@code &resource=} per entry (RFC 8707 allows repeating the parameter); empty when there are none. */
+    private static String resourceParams(List<String> resources) {
+        return resources.stream().map(r -> "&resource=" + enc(r)).collect(Collectors.joining());
+    }
+
+    /** The environment all resources belong to, PROD when there are none. */
+    private static AstraEnvironment environmentOf(List<String> resources) {
+        val envs = resources.stream().map(DatabaseUrlUtils::environmentOf).distinct().toList();
+        if (envs.size() > 1) {
+            throw new IllegalArgumentException("The requested databases belong to different Astra environments (" + envs.stream().map(AstraEnvironment::name).collect(Collectors.joining(", ")) + "); log in once per environment.");
+        }
+        return envs.isEmpty() ? AstraEnvironment.PROD : envs.getFirst();
     }
 
     private String issuerUrl() {
