@@ -1548,7 +1548,7 @@ public class LoginCmdTest {
     }
 
     // -----------------------------------------------------------------------------------------
-    // Test – discovery documents (RFC 8414, OpenID Connect) and the issuer check
+    // Test – the metadata document (RFC 8414) and the issuer check
     // -----------------------------------------------------------------------------------------
 
     @Nested
@@ -1631,22 +1631,8 @@ public class LoginCmdTest {
                 assertThat(login(server, "path-only-profile").get(10, TimeUnit.SECONDS))
                     .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                     .satisfies(e -> assertThat(e.message())
-                        .contains("no authorization server metadata was found")
+                        .contains("no authorization server metadata at")
                         .doesNotContain("/session" + OAUTH_WELL_KNOWN));
-            } finally {
-                server.stop(0);
-            }
-        }
-
-        @Test
-        @SneakyThrows
-        void openid_configuration_at_the_root_is_the_fallback() {
-            val server = sessionServer();
-            serve(server, "/.well-known/openid-configuration", metadata(server, base(server), "/session/token"));
-            server.start();
-
-            try {
-                assertLoginSucceeds(server, "oidc-profile");
             } finally {
                 server.stop(0);
             }
@@ -1689,7 +1675,7 @@ public class LoginCmdTest {
 
         @Test
         @SneakyThrows
-        void missing_metadata_lists_every_url_that_was_tried() {
+        void missing_metadata_names_the_url_that_was_read() {
             val server = sessionServer();
             server.start();
 
@@ -1697,9 +1683,7 @@ public class LoginCmdTest {
                 assertThat(login(server, "no-metadata-profile").get(10, TimeUnit.SECONDS))
                     .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                     .satisfies(e -> assertThat(e.message())
-                        .contains("no authorization server metadata was found")
-                        .contains(OAUTH_WELL_KNOWN + " (HTTP 404)")
-                        .contains("/.well-known/openid-configuration (HTTP 404)"));
+                        .contains("no authorization server metadata at " + base(server) + OAUTH_WELL_KNOWN + " (HTTP 404)"));
             } finally {
                 server.stop(0);
             }
