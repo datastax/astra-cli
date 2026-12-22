@@ -365,7 +365,7 @@ public class LoginOperation implements Operation<LoginResult> {
 
             val grant = new LoginGrant(
                 scope,
-                resource,
+                resources,
                 grantedScope(exchange.accessToken(), exchange.scope()),
                 JwtUtils.audiences(exchange.accessToken()),
                 discovery.authorizationEndpoint(),

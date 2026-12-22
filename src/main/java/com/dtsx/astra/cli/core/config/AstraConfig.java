@@ -55,7 +55,7 @@ public class AstraConfig {
     /** The {@code scope} the user asked for with {@code config login --scope}. Written at login only when one was given; reused when {@code config login --name <profile>} logs in again. */
     public static final String GRANT_REQUESTED_SCOPE_KEY = "ASTRA_GRANT_REQUESTED_SCOPE";
 
-    /** The RFC 8707 {@code resource} sent at login (the {@code --database} URL or {@code --resource}). Written at login only when one was sent; reused when {@code config login --name <profile>} logs in again. */
+    /** The RFC 8707 {@code resource}s sent at login (the {@code --db-endpoint} URLs or {@code --resource}), space-separated. Written at login only when any were sent; reused when {@code config login --name <profile>} logs in again. */
     public static final String GRANT_REQUESTED_RESOURCE_KEY = "ASTRA_GRANT_REQUESTED_RESOURCE";
 
     /** The scope the server actually granted, read from the access token or the token response. Written at login when the server reports one. */
@@ -266,11 +266,11 @@ public class AstraConfig {
 
     /**
      * What a browser login asked for and what the authorization server granted, kept apart from the tokens so the token
-     * storage can change without touching it. {@code aud} is what the server returned, which need not equal {@code requestedResource}.
+     * storage can change without touching it. {@code aud} is what the server returned, which need not equal {@code requestedResources}.
      */
     public record LoginGrant(
         Optional<String> requestedScope,
-        Optional<String> requestedResource,
+        List<String> requestedResources,
         Optional<String> scope,
         List<String> aud,
         String authorizeEndpoint,
@@ -290,7 +290,7 @@ public class AstraConfig {
 
             return Optional.of(new LoginGrant(
                 section.lookupKey(GRANT_REQUESTED_SCOPE_KEY).filter(v -> !v.isBlank()),
-                section.lookupKey(GRANT_REQUESTED_RESOURCE_KEY).filter(v -> !v.isBlank()),
+                section.lookupKey(GRANT_REQUESTED_RESOURCE_KEY).filter(v -> !v.isBlank()).map(v -> List.of(v.trim().split("\\s+"))).orElse(List.of()),
                 section.lookupKey(GRANT_SCOPE_KEY).filter(v -> !v.isBlank()),
                 section.lookupKey(GRANT_AUD_KEY).filter(v -> !v.isBlank()).map(v -> List.of(v.trim().split("\\s+"))).orElse(List.of()),
                 authorizeEndpoint.get(),
@@ -509,7 +509,9 @@ public class AstraConfig {
         /** Records the grant of the login saved by {@link #createWebProfile}; call it after, so the section exists. */
         public void setLoginGrant(ProfileName profileName, LoginGrant grant) {
             grant.requestedScope().ifPresent(v -> setProfileKey(profileName, GRANT_REQUESTED_SCOPE_KEY, v));
-            grant.requestedResource().ifPresent(v -> setProfileKey(profileName, GRANT_REQUESTED_RESOURCE_KEY, v));
+            if (!grant.requestedResources().isEmpty()) {
+                setProfileKey(profileName, GRANT_REQUESTED_RESOURCE_KEY, String.join(" ", grant.requestedResources()));
+            }
             grant.scope().ifPresent(v -> setProfileKey(profileName, GRANT_SCOPE_KEY, v));
             if (!grant.aud().isEmpty()) {
                 setProfileKey(profileName, GRANT_AUD_KEY, String.join(" ", grant.aud()));

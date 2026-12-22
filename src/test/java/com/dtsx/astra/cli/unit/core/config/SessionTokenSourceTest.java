@@ -66,7 +66,7 @@ public class SessionTokenSourceTest {
         val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
         config.modify((c) -> c.createWebProfile(WEB, AstraToken.mkUnsafe(OLD_JWT), "old-refresh", START.plusSeconds(300), AstraEnvironment.PROD));
         config.modify((c) -> c.setLoginGrant(WEB, new AstraConfig.LoginGrant(
-            Optional.empty(), Optional.empty(), Optional.empty(), List.of(),
+            Optional.empty(), List.of(), Optional.empty(), List.of(),
             "https://auth.example/session-service/v2/oauth/authorize", TOKEN_ENDPOINT, Optional.empty()
         )));
         return config;

@@ -50,7 +50,7 @@ public class WebLoginRefresherTest {
     private AstraConfig configWithLoginExpiringAt(Instant expiresAt) {
         val config = configWithoutGrantExpiringAt(expiresAt);
         config.modify((c) -> c.setLoginGrant(WEB, new AstraConfig.LoginGrant(
-            Optional.empty(), Optional.empty(), Optional.empty(), List.of(),
+            Optional.empty(), List.of(), Optional.empty(), List.of(),
             "https://auth.example/session-service/v2/oauth/authorize", TOKEN_ENDPOINT, Optional.empty()
         )));
         return config;
