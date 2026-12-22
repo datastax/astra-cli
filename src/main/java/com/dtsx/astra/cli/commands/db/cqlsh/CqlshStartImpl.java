@@ -107,6 +107,7 @@ public abstract class CqlshStartImpl extends AbstractCqlshExecCmd implements Req
             $requestTimeout,
             regionRef,
             profile(),
+            astraToken(),
             this::readStdin,
             captureOutput
         ));

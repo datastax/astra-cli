@@ -191,6 +191,7 @@ public class DbCreateDotEnvCmd extends AbstractPromptForDbCmd<CreateDotEnvResult
 
         return new DbCreateDotEnvOperation(ctx, dbGateway, orgGateway, downloadsGateway, new CreateDotEnvRequest(
             profile(),
+            astraToken(),
             $dbRef,
             ksRef,
             regionRef,

@@ -42,7 +42,7 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
     }
 )
 @Example(
-    comment = "Log in via browser (when no default profile exists)",
+    comment = "Log in via browser",
     command = "${cli.name} config login"
 )
 @Example(
@@ -64,7 +64,7 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
 public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
     @Parameters(
         arity = "0..1",
-        description = { "Unique name for the profile", SHOW_CUSTOM_DEFAULT + "the org name, else 'default'; only if no default profile exists yet" },
+        description = { "Unique name for the profile", SHOW_CUSTOM_DEFAULT + "your existing login profile for the org, else the org name, else 'default'" },
         paramLabel = $Profile.LABEL
     )
     public Optional<ProfileName> $profileName;

@@ -129,7 +129,8 @@ Each profile holds one kind of credential:
 astra config login [<profile>] [-d/--default] [--env prod|dev|test] [--db-endpoint <endpoint>[,<endpoint>...]] [--scope "<scopes>"]
 ```
 
-- When no profile named `default` exists yet, `astra config login` without a name saves to a profile named after the organization and makes it the default. It saves to `default` if the server does not send the organization name, or if that name belongs to an AstraCS profile. When a `default` profile already exists, the `<profile>` name is required.
+- A name you pass is always used. Without one, `astra config login` updates the login profile you already have for that organization and environment, even if you renamed it. Otherwise it creates a profile named after the organization, or `default` if there is no default profile and the name is unavailable. If none of these work, it asks you for a name.
+- Without a name, the profile also becomes the default when you have no default profile yet.
 - Pass `-d` / `--default` to set the created profile as the default profile.
 - The organization and role are chosen in the browser. There is no role flag.
 - `--db-endpoint <endpoint>` requests access to those databases: each endpoint is sent as an RFC 8707 `resource`. Pass a comma-separated list (or repeat the flag) to request several databases, which must all be in the same Astra environment. `--scope` requests a space-delimited scope. The consent screen can preselect or narrow what you asked for; if the granted scope differs from the requested one, the CLI tells you.
@@ -145,7 +146,7 @@ Renewal does not widen the grant: per the session-service source, the login serv
 
 ### Commands that need an AstraCS token
 
-`astra db cqlsh`, `astra db dsbulk`, `astra dotenv` and `astra db create-dotenv` need an AstraCS token. With a login profile they stop and list the profiles that hold one. `astra token get` still works with a login profile and notes that the token is a short-lived JWT.
+`astra db cqlsh`, `astra db dsbulk`, `astra dotenv` and `astra db create-dotenv` need an AstraCS token. With a login profile they stop and list the profiles that hold one. `astra token get` still works with a login profile.
 
 ### Using the CLI without a credentials file
 
