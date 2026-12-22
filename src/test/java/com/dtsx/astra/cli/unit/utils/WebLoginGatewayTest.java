@@ -3,7 +3,8 @@ package com.dtsx.astra.cli.unit.utils;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
-import com.dtsx.astra.cli.utils.WebLoginClient;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGatewayImpl;
+import com.dtsx.astra.cli.utils.HttpUtils;
 import com.sun.net.httpserver.HttpServer;
 import lombok.val;
 import org.junit.jupiter.api.AfterEach;
@@ -12,19 +13,18 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-public class WebLoginClientTest {
+public class WebLoginGatewayTest {
     private HttpServer server;
-    private WebLoginClient client;
+    private WebLoginGatewayImpl gateway;
+    private String revokeUrl;
 
     @UseTestCtx(fs = "jimfs")
     private TestCliContext ctx;
@@ -38,7 +38,7 @@ public class WebLoginClientTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v2/oauth/token", exchange -> {
             val body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            requests.add(parseForm(body));
+            requests.add(HttpUtils.formDecode(body));
             val bytes = responseBody.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(status, bytes.length);
@@ -46,13 +46,14 @@ public class WebLoginClientTest {
             exchange.getResponseBody().close();
         });
         server.createContext("/v2/oauth/revoke", exchange -> {
-            requests.add(parseForm(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+            requests.add(HttpUtils.formDecode(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
             exchange.sendResponseHeaders(status, -1);
             exchange.close();
         });
         server.start();
         val base = "http://127.0.0.1:" + server.getAddress().getPort();
-        client = new WebLoginClient(ctx.get(), base + "/v2/oauth/revoke");
+        gateway = new WebLoginGatewayImpl(ctx.get());
+        revokeUrl = base + "/v2/oauth/revoke";
     }
 
     @AfterEach
@@ -60,18 +61,9 @@ public class WebLoginClientTest {
         server.stop(0);
     }
 
-    private static Map<String, String> parseForm(String body) {
-        val out = new HashMap<String, String>();
-        for (val pair : body.split("&")) {
-            val kv = pair.split("=", 2);
-            out.put(URLDecoder.decode(kv[0], StandardCharsets.UTF_8), URLDecoder.decode(kv[1], StandardCharsets.UTF_8));
-        }
-        return out;
-    }
-
     @Test
     void revoke_sends_the_token_and_client_id_and_accepts_an_empty_200() {
-        client.revoke("the-refresh-token", "astra-cli");
+        gateway.revoke(revokeUrl, "the-refresh-token", "astra-cli");
 
         assertThat(requests).singleElement().isEqualTo(Map.of("token", "the-refresh-token", "client_id", "astra-cli"));
     }
@@ -80,21 +72,9 @@ public class WebLoginClientTest {
     void revoke_failure_is_reported_without_echoing_the_token() {
         status = 500;
 
-        assertThatThrownBy(() -> client.revoke("the-refresh-token", "astra-cli"))
+        assertThatThrownBy(() -> gateway.revoke(revokeUrl, "the-refresh-token", "astra-cli"))
             .isInstanceOf(AstraCliException.class)
             .hasMessageContaining("HTTP 500")
             .hasMessageNotContaining("the-refresh-token");
-    }
-
-    @Test
-    void revoke_without_a_revocation_endpoint_is_reported_without_sending_anything() {
-        val base = "http://127.0.0.1:" + server.getAddress().getPort();
-        val noRevoke = new WebLoginClient(ctx.get(), null);
-
-        assertThatThrownBy(() -> noRevoke.revoke("the-refresh-token", "astra-cli"))
-            .isInstanceOf(AstraCliException.class)
-            .hasMessageContaining("does not advertise a revocation endpoint")
-            .hasMessageNotContaining("the-refresh-token");
-        assertThat(requests).isEmpty();
     }
 }

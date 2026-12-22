@@ -1,19 +1,27 @@
 package com.dtsx.astra.cli.commands.config;
 
 import com.dtsx.astra.cli.commands.AbstractOperationalCmd;
+import com.dtsx.astra.cli.core.CliConstants.$Env;
+import com.dtsx.astra.cli.core.CliConstants.$Profile;
+import com.dtsx.astra.cli.core.completions.impls.AstraEnvCompletion;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.help.Example;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.core.output.formats.OutputHuman;
 import com.dtsx.astra.cli.operations.LoginOperation;
+import com.dtsx.astra.cli.operations.LoginOperation.LoginCancelled;
+import com.dtsx.astra.cli.operations.LoginOperation.LoginError;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginRequest;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
+import com.dtsx.astra.cli.operations.LoginOperation.LoginSuccess;
 import com.dtsx.astra.cli.operations.Operation;
 import com.dtsx.astra.cli.utils.ShellUtils;
+import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.val;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
+import picocli.CommandLine.Parameters;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -39,11 +47,11 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
 )
 @Example(
     comment = "Log in and save under a named profile",
-    command = "${cli.name} config login --name my-org"
+    command = "${cli.name} config login my-org"
 )
 @Example(
     comment = "Log in and set the profile as the default profile",
-    command = "${cli.name} config login --name my-org --default"
+    command = "${cli.name} config login my-org --default"
 )
 @Example(
     comment = "Log in and request a specific database",
@@ -54,22 +62,22 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
     command = "${cli.name} config login --db-endpoint https://<db-id>-<region>.apps.astra.datastax.com,https://<db-id>-<region>.apps.astra.datastax.com"
 )
 public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
-    @Option(
-        names = { "--name" },
-        description = "Profile name to create or overwrite. When omitted, writes to 'default' only if no default profile exists yet.",
-        paramLabel = "NAME"
+    @Parameters(
+        arity = "0..1",
+        description = { "Unique name for the profile", SHOW_CUSTOM_DEFAULT + "default, only if no default profile exists yet" },
+        paramLabel = $Profile.LABEL
     )
-    public Optional<ProfileName> $name = Optional.empty();
+    public Optional<ProfileName> $profileName;
 
     @Option(
         names = { "-d", "--default" },
         description = "Set the created profile as the default profile. Same as 'config use <profile>'"
     )
-    public boolean $setDefault = false;
+    public boolean $setDefault;
 
     @Option(
         names = { "--db-endpoint" },
-        description = "Comma-separated database endpoints (e.g. https://<db-id>-<region>.apps.astra.datastax.com) to request, all in the same Astra environment. Each is sent as a 'resource' on the login request; your choices in the browser decide what the token is granted.",
+        description = "Databases to request access to (e.g. https://<db-id>-<region>.apps.astra.datastax.com); repeat the option or separate them with commas. All must be in the same Astra environment. Sent as RFC 8707 'resource' parameters on the login request; the consent screen can preselect or narrow them.",
         paramLabel = "ENDPOINT",
         split = ","
     )
@@ -81,14 +89,22 @@ public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
         paramLabel = "URL",
         hidden = true
     )
-    public Optional<String> $resource = Optional.empty();
+    public Optional<String> $resource;
 
     @Option(
         names = { "--scope" },
-        description = "Space-delimited OAuth scopes to request, e.g. \"astra:db:read astra:devops:db:read\". Sent as the 'scope' on the login request; your choices in the browser decide what the token is granted.",
+        description = "Space-delimited OAuth scopes to request, e.g. \"astra:db:read astra:devops:db:read\". The consent screen can preselect or narrow them; if the granted scope differs, the CLI says so.",
         paramLabel = "SCOPES"
     )
-    public Optional<String> $scope = Optional.empty();
+    public Optional<String> $scope;
+
+    @Option(
+        names = { $Env.LONG, $Env.SHORT },
+        description = { "Astra environment to log in to: prod, dev, or test.", SHOW_CUSTOM_DEFAULT + "inferred from --db-endpoint, else prod" },
+        completionCandidates = AstraEnvCompletion.class,
+        paramLabel = $Env.LABEL
+    )
+    public Optional<String> $env;
 
     @Option(
         names = { "--login-url" },
@@ -96,23 +112,25 @@ public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
         paramLabel = "URL",
         hidden = true
     )
-    public Optional<String> $loginUrl = Optional.empty();
+    public Optional<String> $loginUrl;
 
     @Override
     protected OutputHuman executeHuman(Supplier<LoginResult> result) {
         return switch (result.get()) {
-            case LoginOperation.LoginSuccess s -> handleSuccess(s);
-            case LoginOperation.LoginCancelled c -> handleCancelled();
-            case LoginOperation.LoginError e -> handleError(e);
+            case LoginSuccess s -> handleSuccess(s);
+            case LoginCancelled c -> handleCancelled();
+            case LoginError e -> handleError(e);
         };
     }
 
     @Override
     protected Operation<LoginResult> mkOperation() {
-        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, $setDefault, $resource, $dbEndpoints, $scope), ShellUtils::openURL);
+        val env = $env.map(e -> AstraEnvironment.resolve(Optional.of(e), Optional.empty()));
+
+        return new LoginOperation(ctx, ctx.gateways().mkWebLoginGateway(), new LoginRequest($loginUrl, $profileName, $setDefault, $resource, $dbEndpoints, $scope, env), ShellUtils::openURL);
     }
 
-    private OutputHuman handleSuccess(LoginOperation.LoginSuccess s) {
+    private OutputHuman handleSuccess(LoginSuccess s) {
         val msg = s.isDefault()
             ? "@|bold Profile|@ %s @|bold successfully created and set as default.|@"
                   .formatted(ctx.highlight(s.profileName().unwrap()))
@@ -123,18 +141,15 @@ public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
         lines.add(msg);
 
         s.grantedScope().ifPresent(granted -> {
-            s.requestedScope().ifPresentOrElse(
-                requested -> {
-                    if (requested.equals(granted)) {
-                        lines.add("Scope: " + granted);
-                    } else {
-                        lines.add("Requested scope: " + requested);
-                        lines.add("Granted scope:   " + granted);
-                        lines.add("The server granted a different scope than what was requested. Run 'astra config login --scope ...' again if you need a different set.");
-                    }
-                },
-                () -> lines.add("Scope: " + granted)
-            );
+            val requested = s.requestedScope();
+
+            if (requested.isPresent() && !requested.get().equals(granted)) {
+                lines.add("Requested scope: " + requested.get());
+                lines.add("Granted scope:   " + granted);
+                lines.add("The server granted a different scope than what was requested. Run 'astra config login --scope ...' again if you need a different set.");
+            } else {
+                ctx.log().debug("Login: granted scope: ", granted);
+            }
         });
 
         val hints = new ArrayList<Hint>();
@@ -151,7 +166,7 @@ public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
         throw new AstraCliException(EXECUTION_CANCELLED, "@|bold,yellow Login timed out or was cancelled.|@ No profile was saved. If your browser showed an error page instead of returning here, the login server rejected the request; re-run with --verbose for details.");
     }
 
-    private OutputHuman handleError(LoginOperation.LoginError e) {
+    private OutputHuman handleError(LoginError e) {
         throw new AstraCliException(e.exitCode(), "@|bold,red Login error:|@ " + e.message(), e.hints());
     }
 }

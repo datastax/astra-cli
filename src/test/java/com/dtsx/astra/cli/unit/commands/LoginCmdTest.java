@@ -4,12 +4,16 @@ import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
 import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGatewayImpl;
 import com.dtsx.astra.cli.operations.LoginOperation;
+import com.dtsx.astra.cli.operations.LoginOperation.LoginError;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginRequest;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
+import com.dtsx.astra.cli.operations.LoginOperation.LoginSuccess;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
+import com.dtsx.astra.cli.utils.HttpUtils;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -70,7 +74,7 @@ public class LoginCmdTest {
      */
     private Future<LoginResult> startOperation(LoginRequest request) {
         val exec = Executors.newSingleThreadExecutor();
-        return exec.submit(() -> new LoginOperation(ctx.get(), request, url -> { /* a test must not open a real browser */ }).execute());
+        return exec.submit(() -> new LoginOperation(ctx.get(), new WebLoginGatewayImpl(ctx.get()), request, url -> { /* a test must not open a real browser */ }).execute());
     }
 
     /**
@@ -230,7 +234,7 @@ public class LoginCmdTest {
             mockTokenServer.createContext("/v2/oauth/token", exchange -> {
                 val bodyBytes = exchange.getRequestBody().readAllBytes();
                 val body = new String(bodyBytes, StandardCharsets.UTF_8);
-                val params = parseForm(body);
+                val params = HttpUtils.formDecode(body);
 
                 assertThat(params).containsEntry("grant_type", "authorization_code");
                 assertThat(params).containsEntry("code", fakeCode);
@@ -259,7 +263,7 @@ public class LoginCmdTest {
                     Optional.of(ProfileName.mkUnsafe("pkce-profile")),
                     true,
                     Optional.empty(),
-                    List.of(dbEndpoint), Optional.empty()
+                    List.of(dbEndpoint), Optional.empty(), Optional.empty()
                 );
                 val future = startOperation(request);
 
@@ -285,7 +289,7 @@ public class LoginCmdTest {
                 assertThat(httpStatus).isEqualTo(200);
 
                 val result = future.get(10, TimeUnit.SECONDS);
-                assertThat(result).isInstanceOf(LoginOperation.LoginSuccess.class);
+                assertThat(result).isInstanceOf(LoginSuccess.class);
 
                 // Verify the verifier/challenge math
                 assertThat(tokenEndpointCalled.await(3, TimeUnit.SECONDS)).isTrue();
@@ -321,14 +325,14 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/"),
                     Optional.of(ProfileName.mkUnsafe("slash-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
-                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginSuccess.class);
             } finally {
                 mockServer.stop(0);
             }
@@ -360,7 +364,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of(base),
                     Optional.of(ProfileName.mkUnsafe("query-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -368,7 +372,7 @@ public class LoginCmdTest {
                 assertThat(authorizeUrl).contains("?tenant=astra&response_type=code");
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
-                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginSuccess.class);
             } finally {
                 mockServer.stop(0);
             }
@@ -384,11 +388,11 @@ public class LoginCmdTest {
                 val result = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("nos256-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 )).get(10, TimeUnit.SECONDS);
 
                 assertThat(result)
-                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                     .satisfies(e -> assertThat(e.message()).contains("S256"));
                 assertThat(ctx.rawOutput().stream().map(TestCliContext.OutputLine::unwrap)).noneMatch(l -> l.contains("127.0.0.1:"));
             } finally {
@@ -411,13 +415,13 @@ public class LoginCmdTest {
                     Optional.of(ProfileName.mkUnsafe("dev-profile")),
                     false,
                     Optional.empty(),
-                    List.of(devDb), Optional.empty()
+                    List.of(devDb), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
-                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginSuccess.class);
 
                 val section = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupSection("dev-profile").orElseThrow();
                 assertThat(section.lookupKey(AstraConfig.ENV_KEY)).hasValue("DEV");
@@ -436,13 +440,13 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("warn-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
                 val output = ctx.rawOutput().stream().map(TestCliContext.OutputLine::unwrap).toList();
-                assertThat(output).anyMatch(l -> l.contains("no --db-endpoint was given") && l.contains("choices in the browser decide"));
+                assertThat(output).anyMatch(l -> l.contains("no --db-endpoint was given") && l.contains("you can choose in the browser"));
                 assertThat(output).noneMatch(l -> l.contains("not bound"));
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
                 future.get(10, TimeUnit.SECONDS);
@@ -467,7 +471,7 @@ public class LoginCmdTest {
             val tokenParams = new java.util.concurrent.atomic.AtomicReference<Map<String, String>>();
             val mockServer = newMockAuthServer();
             mockServer.createContext("/v2/oauth/token", exchange -> {
-                tokenParams.set(parseForm(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+                tokenParams.set(HttpUtils.formDecode(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
                 val resp = ("{\"access_token\":\"" + FAKE_JWT + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"refresh-token\"}").getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, resp.length);
@@ -482,7 +486,7 @@ public class LoginCmdTest {
                 authorizeUrlCheck.accept(authorizeUrl);
 
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
-                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginSuccess.class);
             } finally {
                 mockServer.stop(0);
             }
@@ -499,7 +503,7 @@ public class LoginCmdTest {
                 url -> new LoginRequest(
                     Optional.of(url), Optional.of(ProfileName.mkUnsafe("scope-none")), false,
                     Optional.empty(),
-                    List.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com"), Optional.empty()
+                    List.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com"), Optional.empty(), Optional.empty()
                 ),
                 authorizeUrl -> assertThat(authorizeUrl).doesNotContain("scope=")
             );
@@ -510,7 +514,7 @@ public class LoginCmdTest {
             loginAndCaptureTokenRequest(
                 url -> new LoginRequest(
                     Optional.of(url), Optional.of(ProfileName.mkUnsafe("scope-blank")), false,
-                    Optional.empty(), List.of(), Optional.of("   ")
+                    Optional.empty(), List.of(), Optional.of("   "), Optional.empty()
                 ),
                 authorizeUrl -> assertThat(authorizeUrl).doesNotContain("scope=")
             );
@@ -522,7 +526,7 @@ public class LoginCmdTest {
                 url -> new LoginRequest(
                     Optional.of(url), Optional.of(ProfileName.mkUnsafe("scope-explicit")), false,
                     Optional.empty(), List.of(),
-                    Optional.of("  astra:devops:db:read   astra:db:read ")
+                    Optional.of("  astra:devops:db:read   astra:db:read "), Optional.empty()
                 ),
                 authorizeUrl -> assertThat(queryParam(authorizeUrl, "scope")).isEqualTo("astra:devops:db:read astra:db:read")
             );
@@ -531,7 +535,7 @@ public class LoginCmdTest {
         @Test
         void no_resource_is_sent_without_a_target_database() {
             val params = loginAndCaptureTokenRequest(
-                url -> new LoginRequest(Optional.of(url), Optional.of(ProfileName.mkUnsafe("nores-profile")), false, Optional.empty(), List.of(), Optional.empty()),
+                url -> new LoginRequest(Optional.of(url), Optional.of(ProfileName.mkUnsafe("nores-profile")), false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()),
                 authorizeUrl -> assertThat(authorizeUrl).doesNotContain("resource=")
             );
 
@@ -544,7 +548,7 @@ public class LoginCmdTest {
                 url -> new LoginRequest(
                     Optional.of(url), Optional.of(ProfileName.mkUnsafe("explicit-profile")), false,
                     Optional.of("https://explicit.example/v1/resource"),
-                    List.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com"), Optional.empty()
+                    List.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com"), Optional.empty(), Optional.empty()
                 ),
                 authorizeUrl -> assertThat(queryParam(authorizeUrl, "resource")).isEqualTo("https://explicit.example/v1/resource")
             );
@@ -558,7 +562,7 @@ public class LoginCmdTest {
                 url -> new LoginRequest(
                     Optional.of(url), Optional.of(ProfileName.mkUnsafe("db-profile")), false,
                     Optional.empty(),
-                    List.of(" https://1E609420-3120-499D-BC90-60AF90190EF5-us-east-2.apps.astra.datastax.com/api/json/v1/ks "), Optional.empty()
+                    List.of(" https://1E609420-3120-499D-BC90-60AF90190EF5-us-east-2.apps.astra.datastax.com/api/json/v1/ks "), Optional.empty(), Optional.empty()
                 ),
                 authorizeUrl -> assertThat(queryParam(authorizeUrl, "resource"))
                     .isEqualTo("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com")
@@ -570,7 +574,7 @@ public class LoginCmdTest {
         @Test
         void no_role_is_ever_sent_on_the_authorize_request() {
             loginAndCaptureTokenRequest(
-                url -> new LoginRequest(Optional.of(url), Optional.of(ProfileName.mkUnsafe("norole-profile")), false, Optional.empty(), List.of(), Optional.empty()),
+                url -> new LoginRequest(Optional.of(url), Optional.of(ProfileName.mkUnsafe("norole-profile")), false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()),
                 authorizeUrl -> assertThat(authorizeUrl).doesNotContain("role=")
             );
         }
@@ -578,15 +582,30 @@ public class LoginCmdTest {
         @Test
         @SneakyThrows
         void invalid_database_endpoint_fails_before_opening_the_browser() {
-            val future = startOperation(new LoginRequest(
-                Optional.of("http://127.0.0.1:1/v1/login"), Optional.of(ProfileName.mkUnsafe("baddb-profile")), false,
-                Optional.empty(),
-                List.of("https://example.com"), Optional.empty()
-            ));
+            val db = "1e609420-3120-499d-bc90-60af90190ef5-us-east-2";
 
-            assertThat(future.get(10, TimeUnit.SECONDS))
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
-                .satisfies(e -> assertThat(e.message()).contains("Not a valid Astra database endpoint"));
+            for (val endpoint : new String[] {
+                "https://example.com",
+                "http://" + db + ".apps.astra.datastax.com",
+                db + ".apps.astra.datastax.com",
+                "https://" + db + ".apps.astra.datastax.com.example.com",
+                "https://" + db + ".example.com/.apps.astra.datastax.com",
+                "https://evil@" + db + ".apps.astra.datastax.com",
+                "https://" + db + ".apps.astra.datastax.com:8443",
+                "https://my-db.apps.astra.datastax.com",
+                "https://1e609420-3120-499d-bc90-60af90190ef5.apps.astra.datastax.com",
+            }) {
+                val future = startOperation(new LoginRequest(
+                    Optional.of("http://127.0.0.1:1/v1/login"), Optional.of(ProfileName.mkUnsafe("baddb-profile")), false,
+                    Optional.empty(),
+                    List.of(endpoint), Optional.empty(), Optional.empty()
+                ));
+
+                assertThat(future.get(10, TimeUnit.SECONDS))
+                    .as(endpoint)
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
+                    .satisfies(e -> assertThat(e.message()).contains("Not a valid Astra database endpoint"));
+            }
             assertThat(ctx.rawOutput().stream().map(TestCliContext.OutputLine::unwrap)).noneMatch(l -> l.contains("authorize"));
         }
 
@@ -598,7 +617,7 @@ public class LoginCmdTest {
             val params = loginAndCaptureTokenRequest(
                 url -> new LoginRequest(
                     Optional.of(url), Optional.of(ProfileName.mkUnsafe("multi-db-profile")), false,
-                    Optional.empty(), List.of(db1 + "/api/json/v1/ks", db2, db1), Optional.empty()
+                    Optional.empty(), List.of(db1 + "/api/json/v1/ks", db2, db1), Optional.empty(), Optional.empty()
                 ),
                 authorizeUrl -> {
                     val resources = Pattern.compile("[?&]resource=([^&]+)").matcher(authorizeUrl).results().map(r -> r.group(1)).toList();
@@ -606,7 +625,7 @@ public class LoginCmdTest {
                 }
             );
 
-            assertThat(params).containsEntry("resource", db2);
+            assertThat(params).containsEntry("resource", db1);
         }
 
         @Test
@@ -619,13 +638,80 @@ public class LoginCmdTest {
                     "https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra.datastax.com",
                     "https://2e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra-dev.datastax.com"
                 ),
-                Optional.empty()
+                Optional.empty(), Optional.empty()
             ));
 
             assertThat(future.get(10, TimeUnit.SECONDS))
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                 .satisfies(e -> assertThat(e.message()).contains("different Astra environments"));
             assertThat(ctx.rawOutput().stream().map(TestCliContext.OutputLine::unwrap)).noneMatch(l -> l.contains("authorize"));
+        }
+
+        @Test
+        @SneakyThrows
+        void environment_without_a_known_login_server_needs_a_login_url() {
+            val future = startOperation(new LoginRequest(
+                Optional.empty(), Optional.of(ProfileName.mkUnsafe("nologinurl-profile")), false,
+                Optional.empty(), List.of(), Optional.empty(), Optional.of(AstraEnvironment.DEV)
+            ));
+
+            assertThat(future.get(10, TimeUnit.SECONDS))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
+                .satisfies(e -> assertThat(e.message()).contains("DEV").contains("--login-url"));
+            assertThat(ctx.rawOutput().stream().map(TestCliContext.OutputLine::unwrap)).noneMatch(l -> l.contains("authorize"));
+        }
+
+        @Test
+        @SneakyThrows
+        void environment_inferred_from_the_database_endpoint_also_needs_a_login_url() {
+            val future = startOperation(new LoginRequest(
+                Optional.empty(), Optional.of(ProfileName.mkUnsafe("inferred-profile")), false,
+                Optional.empty(), List.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra-test.datastax.com"), Optional.empty(), Optional.empty()
+            ));
+
+            assertThat(future.get(10, TimeUnit.SECONDS))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
+                .satisfies(e -> assertThat(e.message()).contains("TEST").contains("--login-url"));
+        }
+
+        @Test
+        @SneakyThrows
+        void environment_flag_must_match_the_database_endpoints() {
+            val future = startOperation(new LoginRequest(
+                Optional.of("http://127.0.0.1:1/v1/login"), Optional.of(ProfileName.mkUnsafe("mismatch-profile")), false,
+                Optional.empty(), List.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra-dev.datastax.com"), Optional.empty(), Optional.of(AstraEnvironment.PROD)
+            ));
+
+            assertThat(future.get(10, TimeUnit.SECONDS))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
+                .satisfies(e -> assertThat(e.message()).contains("DEV").contains("PROD").contains("--env"));
+        }
+
+        @Test
+        @SneakyThrows
+        void environment_flag_is_stored_on_the_profile() {
+            val mockServer = newMockAuthServer();
+            mockServer.createContext("/v2/oauth/token", exchange -> respond(exchange, 200, "application/json",
+                "{\"access_token\":\"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyNyJ9.sig\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"refresh-token\"}"));
+            mockServer.start();
+
+            try {
+                val future = startOperation(new LoginRequest(
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.of(ProfileName.mkUnsafe("test-env-profile")), false,
+                    Optional.empty(), List.of(), Optional.empty(), Optional.of(AstraEnvironment.TEST)
+                ));
+
+                val authorizeUrl = waitForAuthorizeUrl();
+                assertThat(authorizeUrl).isNotNull();
+                sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginSuccess.class);
+
+                val section = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupSection("test-env-profile").orElseThrow();
+                assertThat(section.lookupKey(AstraConfig.ENV_KEY)).hasValue("TEST");
+            } finally {
+                mockServer.stop(0);
+            }
         }
     }
 
@@ -653,7 +739,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of(loginBaseUrl),
                     Optional.of(ProfileName.mkUnsafe("state-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -665,7 +751,7 @@ public class LoginCmdTest {
 
                 val result = future.get(10, TimeUnit.SECONDS);
                 assertThat(result)
-                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                     .satisfies(e -> assertThat(e.message()).containsIgnoringCase("state"));
             } finally {
                 mockTokenServer.stop(0);
@@ -696,7 +782,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockTokenServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("iss-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -705,7 +791,7 @@ public class LoginCmdTest {
                 sendCallback(portFrom(authorizeUrl), "fake-code", state, "https://evil.example");
 
                 assertThat(future.get(10, TimeUnit.SECONDS))
-                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                     .satisfies(e -> assertThat(e.message()).contains("issuer"));
                 assertThat(tokenCalled.await(1, TimeUnit.SECONDS)).isFalse();
             } finally {
@@ -723,7 +809,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("noiss-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -732,7 +818,7 @@ public class LoginCmdTest {
                 sendCallback(portFrom(authorizeUrl), "fake-code", state, null);
 
                 assertThat(future.get(10, TimeUnit.SECONDS))
-                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                     .satisfies(e -> assertThat(e.message()).contains("issuer"));
             } finally {
                 mockServer.stop(0);
@@ -763,7 +849,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of(loginBaseUrl),
                     Optional.of(ProfileName.mkUnsafe("err-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -774,7 +860,7 @@ public class LoginCmdTest {
 
                 val result = future.get(10, TimeUnit.SECONDS);
                 assertThat(result)
-                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                     .satisfies(e -> {
                         assertThat(e.message()).containsIgnoringCase("access_denied");
                         assertThat(e.message()).contains("user denied");
@@ -787,22 +873,17 @@ public class LoginCmdTest {
     }
 
     // -----------------------------------------------------------------------------------------
-    // Test – the page shown in the browser reflects the real final outcome
+    // Test – the browser is answered right away, with a neutral page
     // -----------------------------------------------------------------------------------------
 
     @Nested
     class browser_page {
 
-        /** GET the callback in the background, returning the response body once the browser request is finally answered. */
-        private CompletableFuture<String> browserRequest(String url) {
-            return CompletableFuture.supplyAsync(() -> getBody(url));
-        }
-
         @SneakyThrows
         private String getBody(String raw) {
             val conn = (HttpURLConnection) new URL(raw).openConnection();
             conn.setConnectTimeout(5_000);
-            conn.setReadTimeout(10_000);
+            conn.setReadTimeout(5_000);
             try (val in = conn.getInputStream()) {
                 return new String(in.readAllBytes(), StandardCharsets.UTF_8);
             } finally {
@@ -823,13 +904,13 @@ public class LoginCmdTest {
             return startOperation(new LoginRequest(
                 Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                 Optional.of(ProfileName.mkUnsafe(profile)),
-                false, Optional.empty(), List.of(), Optional.empty()
+                false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
             ));
         }
 
         @Test
         @SneakyThrows
-        void success_page_is_only_shown_after_the_token_exchange_completes() {
+        void neutral_page_is_shown_without_waiting_for_the_token_exchange() {
             val mockServer = newMockAuthServer();
             val tokenCalled = new CountDownLatch(1);
             val releaseToken = new CountDownLatch(1);
@@ -846,27 +927,26 @@ public class LoginCmdTest {
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
 
-                val page = browserRequest(validCallbackUrl(authorizeUrl));
-
+                // The token endpoint is still blocked, yet the browser already has its page.
+                assertThat(getBody(validCallbackUrl(authorizeUrl))).contains("You may close this page and return to the terminal");
                 assertThat(tokenCalled.await(5, TimeUnit.SECONDS)).isTrue();
-                Thread.sleep(300);
-                assertThat(page).as("the browser must still be waiting while the token exchange runs").isNotDone();
+                assertThat(future).isNotDone();
 
                 releaseToken.countDown();
 
-                assertThat(page.get(10, TimeUnit.SECONDS)).contains("Login successful");
-                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginSuccess.class);
             } finally {
+                releaseToken.countDown();
                 mockServer.stop(0);
             }
         }
 
         @Test
         @SneakyThrows
-        void token_exchange_failure_shows_the_failure_page_with_the_escaped_message() {
+        void token_exchange_failure_is_reported_in_the_terminal_not_the_page() {
             val mockServer = newMockAuthServer();
             mockServer.createContext("/v2/oauth/token", exchange -> respond(exchange, 400, "application/json",
-                "{\"error\":\"invalid_grant\",\"error_description\":\"<b>bad</b> & \\\"q\\\" 'x'\"}"));
+                "{\"error\":\"invalid_grant\",\"error_description\":\"<b>bad</b>\"}"));
             mockServer.start();
 
             try {
@@ -874,14 +954,11 @@ public class LoginCmdTest {
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
 
-                val page = browserRequest(validCallbackUrl(authorizeUrl)).get(10, TimeUnit.SECONDS);
-
-                assertThat(page)
-                    .contains("Login failed")
-                    .doesNotContain("Login successful")
-                    .contains("&lt;b&gt;bad&lt;/b&gt; &amp; &quot;q&quot; &#39;x&#39;")
+                assertThat(getBody(validCallbackUrl(authorizeUrl)))
+                    .contains("You may close this page and return to the terminal")
+                    .doesNotContain("invalid_grant")
                     .doesNotContain("<b>bad</b>");
-                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginError.class);
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginError.class);
             } finally {
                 mockServer.stop(0);
             }
@@ -889,7 +966,7 @@ public class LoginCmdTest {
 
         @Test
         @SneakyThrows
-        void access_denied_callback_shows_the_failure_page() {
+        void error_callback_shows_the_error_page_without_echoing_the_error() {
             val mockServer = newMockAuthServer();
             mockServer.start();
 
@@ -898,16 +975,16 @@ public class LoginCmdTest {
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
 
-                val page = browserRequest(callbackUrl(authorizeUrl,
+                val page = getBody(callbackUrl(authorizeUrl,
                     "error=access_denied&error_description=" + URLEncoder.encode("nope <script>", StandardCharsets.UTF_8)
-                        + "&iss=" + URLEncoder.encode(mockIssuer, StandardCharsets.UTF_8))).get(10, TimeUnit.SECONDS);
+                        + "&iss=" + URLEncoder.encode(mockIssuer, StandardCharsets.UTF_8)));
 
                 assertThat(page)
                     .contains("Login failed")
-                    .contains("access_denied")
-                    .contains("nope &lt;script&gt;")
+                    .doesNotContain("You may close this page")
+                    .doesNotContain("nope")
                     .doesNotContain("<script>");
-                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginError.class);
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginError.class);
             } finally {
                 mockServer.stop(0);
             }
@@ -915,7 +992,7 @@ public class LoginCmdTest {
 
         @Test
         @SneakyThrows
-        void a_stray_second_request_gets_an_immediate_error_page_and_leaves_the_first_pending() {
+        void a_stray_second_request_is_answered_at_once_and_the_first_callback_still_counts() {
             val mockServer = newMockAuthServer();
             val tokenCalled = new CountDownLatch(1);
             val releaseToken = new CountDownLatch(1);
@@ -932,17 +1009,17 @@ public class LoginCmdTest {
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
 
-                val first = browserRequest(validCallbackUrl(authorizeUrl));
+                getBody(validCallbackUrl(authorizeUrl));
                 assertThat(tokenCalled.await(5, TimeUnit.SECONDS)).isTrue();
 
-                assertThat(getBody(validCallbackUrl(authorizeUrl))).contains("Login failed");
-                assertThat(first).isNotDone();
+                assertThat(getBody(callbackUrl(authorizeUrl, "error=server_error&iss=" + URLEncoder.encode(mockIssuer, StandardCharsets.UTF_8)))).contains("Login failed");
+                assertThat(future).isNotDone();
 
                 releaseToken.countDown();
 
-                assertThat(first.get(10, TimeUnit.SECONDS)).contains("Login successful");
-                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginSuccess.class);
             } finally {
+                releaseToken.countDown();
                 mockServer.stop(0);
             }
         }
@@ -973,7 +1050,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of(loginBaseUrl),
                     Optional.of(ProfileName.mkUnsafe("tokenerr-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -985,7 +1062,7 @@ public class LoginCmdTest {
 
                 val result = future.get(10, TimeUnit.SECONDS);
                 assertThat(result)
-                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                     .satisfies(e -> {
                         assertThat(e.message()).containsIgnoringCase("invalid_grant");
                         assertThat(e.message()).contains("Code not found");
@@ -1020,7 +1097,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockPort + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("timeout-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -1031,7 +1108,7 @@ public class LoginCmdTest {
                 sendCallback(callbackPort, "", "WRONG-STATE");
 
                 val result = future.get(10, TimeUnit.SECONDS);
-                assertThat(result).isInstanceOf(LoginOperation.LoginError.class);
+                assertThat(result).isInstanceOf(LoginError.class);
             } finally {
                 mockTokenServer.stop(0);
             }
@@ -1065,7 +1142,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockPort + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("named-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -1077,7 +1154,7 @@ public class LoginCmdTest {
 
                 val result = future.get(10, TimeUnit.SECONDS);
                 assertThat(result)
-                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginSuccess.class))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginSuccess.class))
                     .satisfies(s -> {
                         assertThat(s.profileName()).isEqualTo(ProfileName.mkUnsafe("named-profile"));
                         assertThat(s.isDefault()).isFalse();
@@ -1118,7 +1195,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe(profileName)),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -1141,12 +1218,12 @@ public class LoginCmdTest {
             val result = startOperation(new LoginRequest(
                 Optional.of("http://127.0.0.1:1/v1/login"),
                 Optional.of(ProfileName.mkUnsafe("work")),
-                false, Optional.empty(), List.of(), Optional.empty()
+                false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
             )).get(10, TimeUnit.SECONDS);
 
             assertThat(result)
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
-                .satisfies(e -> assertThat(e.message()).contains("--name"));
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
+                .satisfies(e -> assertThat(e.message()).contains("different profile name"));
 
             val saved = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("work")).orElseThrow();
             assertThat(saved.isSessionToken()).isFalse();
@@ -1163,11 +1240,11 @@ public class LoginCmdTest {
             val result = startOperation(new LoginRequest(
                 Optional.of("http://127.0.0.1:1/v1/login"),
                 Optional.of(ProfileName.mkUnsafe("work")),
-                true, Optional.empty(), List.of(), Optional.empty()
+                true, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
             )).get(10, TimeUnit.SECONDS);
 
             assertThat(result)
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                 .satisfies(e -> assertThat(e.message()).contains("--default"));
 
             val saved = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.DEFAULT).orElseThrow();
@@ -1191,14 +1268,14 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("work")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
-                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginSuccess.class);
 
                 val savedDefault = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.DEFAULT).orElseThrow();
                 assertThat(savedDefault.isSessionToken()).isFalse();
@@ -1229,14 +1306,14 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("work")),
-                    true, Optional.empty(), List.of(), Optional.empty()
+                    true, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
-                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginSuccess.class);
 
                 val savedDefault = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.DEFAULT).orElseThrow();
                 assertThat(savedDefault.isSessionToken()).isTrue();
@@ -1253,7 +1330,7 @@ public class LoginCmdTest {
         @Test
         @SneakyThrows
         void writes_only_the_session_key_to_profile() {
-            assertThat(loginReturning("plain", JWT)).isInstanceOf(LoginOperation.LoginSuccess.class);
+            assertThat(loginReturning("plain", JWT)).isInstanceOf(LoginSuccess.class);
 
             val section = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupSection("plain").orElseThrow();
             assertThat(section.lookupKey(AstraConfig.SESSION_TOKEN_KEY)).hasValue(JWT);
@@ -1276,7 +1353,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("web-login-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -1284,7 +1361,7 @@ public class LoginCmdTest {
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
                 val result = future.get(10, TimeUnit.SECONDS);
-                assertThat(result).isInstanceOf(LoginOperation.LoginSuccess.class);
+                assertThat(result).isInstanceOf(LoginSuccess.class);
 
                 val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
 
@@ -1301,7 +1378,7 @@ public class LoginCmdTest {
         @SneakyThrows
         void a_token_response_without_a_refresh_token_is_an_error_and_saves_nothing() {
             assertThat(loginWithTokenResponse("{\"access_token\":\"" + JWT + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}"))
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                 .satisfies(e -> assertThat(e.message()).contains("no refresh_token"));
             assertThat(AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("partial-profile"))).isEmpty();
         }
@@ -1310,13 +1387,13 @@ public class LoginCmdTest {
         @SneakyThrows
         void a_token_response_without_expires_in_is_an_error_and_saves_nothing() {
             assertThat(loginWithTokenResponse("{\"access_token\":\"" + JWT + "\",\"token_type\":\"Bearer\",\"refresh_token\":\"refresh-token-xyz\"}"))
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                 .satisfies(e -> assertThat(e.message()).contains("no expires_in"));
             assertThat(AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("partial-profile"))).isEmpty();
         }
 
         @SneakyThrows
-        private LoginOperation.LoginResult loginWithTokenResponse(String tokenResponse) {
+        private LoginResult loginWithTokenResponse(String tokenResponse) {
             val mockServer = newMockAuthServer();
             mockServer.createContext("/v2/oauth/token", exchange -> {
                 val resp = tokenResponse.getBytes(StandardCharsets.UTF_8);
@@ -1330,7 +1407,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("partial-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -1350,7 +1427,7 @@ public class LoginCmdTest {
                 modCtx.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), "refresh-0", java.time.Instant.now().plusSeconds(3600), AstraEnvironment.PROD)
             );
 
-            assertThat(loginReturning("work", NEW_JWT)).isInstanceOf(LoginOperation.LoginSuccess.class);
+            assertThat(loginReturning("work", NEW_JWT)).isInstanceOf(LoginSuccess.class);
 
             val saved = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("work")).orElseThrow();
             assertThat(saved.isSessionToken()).isTrue();
@@ -1377,14 +1454,14 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe(profileName)),
-                    setAsDefault, Optional.empty(), List.of(), Optional.empty()
+                    setAsDefault, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl(logins++);
                 assertThat(authorizeUrl).isNotNull();
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
-                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginSuccess.class);
             } finally {
                 mockServer.stop(0);
             }
@@ -1464,14 +1541,14 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("jwt-profile")),
-                    true, Optional.empty(), List.of(), Optional.empty()
+                    true, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
-                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+                assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginSuccess.class);
                 val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
                 assertThat(config.lookupProfile(ProfileName.mkUnsafe("jwt-profile")))
                     .isPresent()
@@ -1526,7 +1603,7 @@ public class LoginCmdTest {
             return startOperation(new LoginRequest(
                 Optional.of(base(server) + "/session/v1/login"),
                 Optional.of(ProfileName.mkUnsafe(profile)),
-                false, Optional.empty(), List.of(), Optional.empty()
+                false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
             ));
         }
 
@@ -1537,7 +1614,7 @@ public class LoginCmdTest {
             assertThat(authorizeUrl).isNotNull();
             mockIssuer = base(server); // the authorize URL sits under /session, the issuer is the host-only origin
             sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
-            assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+            assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginSuccess.class);
         }
 
         @Test
@@ -1564,7 +1641,7 @@ public class LoginCmdTest {
 
             try {
                 assertThat(login(server, "path-only-profile").get(10, TimeUnit.SECONDS))
-                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                     .satisfies(e -> assertThat(e.message())
                         .contains("no authorization server metadata was found")
                         .doesNotContain("/session" + OAUTH_WELL_KNOWN));
@@ -1596,7 +1673,7 @@ public class LoginCmdTest {
 
             try {
                 assertThat(login(server, "bad-issuer-profile").get(10, TimeUnit.SECONDS))
-                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                     .satisfies(e -> assertThat(e.message())
                         .contains("names the issuer https://elsewhere.example")
                         .contains("not " + base(server)));
@@ -1615,7 +1692,7 @@ public class LoginCmdTest {
 
             try {
                 assertThat(login(server, "path-issuer-profile").get(10, TimeUnit.SECONDS))
-                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                     .satisfies(e -> assertThat(e.message()).contains("refusing to use it"));
             } finally {
                 server.stop(0);
@@ -1630,7 +1707,7 @@ public class LoginCmdTest {
 
             try {
                 assertThat(login(server, "no-metadata-profile").get(10, TimeUnit.SECONDS))
-                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                     .satisfies(e -> assertThat(e.message())
                         .contains("no authorization server metadata was found")
                         .contains(OAUTH_WELL_KNOWN + " (HTTP 404)")
@@ -1661,7 +1738,7 @@ public class LoginCmdTest {
                 return startOperation(new LoginRequest(
                     Optional.of(base + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("endpoint-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 )).get(10, TimeUnit.SECONDS);
             } finally {
                 server.stop(0);
@@ -1671,28 +1748,28 @@ public class LoginCmdTest {
         @Test
         void an_authorization_endpoint_on_another_host_is_refused() {
             assertThat(loginWithEndpoints("https://other.example/authorize", "{base}/token", "{base}/revoke"))
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                 .satisfies(e -> assertThat(e.message()).contains("authorization_endpoint").contains("is not on the issuer"));
         }
 
         @Test
         void a_token_endpoint_on_another_host_is_refused() {
             assertThat(loginWithEndpoints("{base}/authorize", "https://other.example/token", "{base}/revoke"))
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                 .satisfies(e -> assertThat(e.message()).contains("token_endpoint").contains("is not on the issuer"));
         }
 
         @Test
         void a_revocation_endpoint_on_another_host_is_refused() {
             assertThat(loginWithEndpoints("{base}/authorize", "{base}/token", "https://other.example/revoke"))
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                 .satisfies(e -> assertThat(e.message()).contains("revocation_endpoint").contains("is not on the issuer"));
         }
 
         @Test
         void an_endpoint_that_is_not_a_url_is_refused() {
             assertThat(loginWithEndpoints("{base}/authorize", "not a url", "{base}/revoke"))
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                 .satisfies(e -> assertThat(e.message()).contains("token_endpoint"));
         }
 
@@ -1702,11 +1779,11 @@ public class LoginCmdTest {
             val result = startOperation(new LoginRequest(
                 Optional.of("http://login.example.test/v1/login"),
                 Optional.of(ProfileName.mkUnsafe("http-profile")),
-                false, Optional.empty(), List.of(), Optional.empty()
+                false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
             )).get(10, TimeUnit.SECONDS);
 
             assertThat(result)
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                 .satisfies(e -> assertThat(e.message()).contains("must use https"));
         }
     }
@@ -1743,14 +1820,14 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("unsaved-profile")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
                 assertThatThrownBy(() -> future.get(10, TimeUnit.SECONDS)).hasCauseInstanceOf(AstraConfigFileException.class);
-                assertThat(parseForm(revokeBody.get())).containsEntry("token", "refresh-1").containsEntry("client_id", "astra-cli");
+                assertThat(HttpUtils.formDecode(revokeBody.get())).containsEntry("token", "refresh-1").containsEntry("client_id", "astra-cli");
             } finally {
                 mockServer.stop(0);
             }
@@ -1771,7 +1848,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("late")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
                 val authorizeUrl = waitForAuthorizeUrl();
                 assertThat(authorizeUrl).isNotNull();
@@ -1782,8 +1859,8 @@ public class LoginCmdTest {
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
                 assertThat(future.get(10, TimeUnit.SECONDS))
-                    .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
-                    .satisfies(e -> assertThat(e.message()).contains("--name"));
+                    .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
+                    .satisfies(e -> assertThat(e.message()).contains("different profile name"));
                 assertThat(tokenEndpointCalled).isFalse();
                 assertThat(AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("late")).orElseThrow().isSessionToken()).isFalse();
             } finally {
@@ -1808,7 +1885,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.empty(),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -1816,8 +1893,8 @@ public class LoginCmdTest {
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
                 val result = future.get(10, TimeUnit.SECONDS);
-                assertThat(result).isInstanceOf(LoginOperation.LoginSuccess.class);
-                val success = (LoginOperation.LoginSuccess) result;
+                assertThat(result).isInstanceOf(LoginSuccess.class);
+                val success = (LoginSuccess) result;
                 assertThat(success.profileName()).isEqualTo(ProfileName.DEFAULT);
                 assertThat(success.isDefault()).isTrue();
 
@@ -1838,21 +1915,21 @@ public class LoginCmdTest {
             );
 
             // Using an invalid URL to ensure it never attempts discovery or starts the browser flow
-            val result = new LoginOperation(ctx.get(), new LoginRequest(
+            val result = new LoginOperation(ctx.get(), new WebLoginGatewayImpl(ctx.get()), new LoginRequest(
                 Optional.of("http://127.0.0.1:1/v1/login"),
                 Optional.empty(),
-                false, Optional.empty(), List.of(), Optional.empty()
+                false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
             ), url -> {
                 throw new AssertionError("Browser must not be opened");
             }).execute();
 
             assertThat(result)
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                 .satisfies(e -> {
                     assertThat(e.exitCode()).isEqualTo(com.dtsx.astra.cli.core.output.ExitCode.VALIDATION_ISSUE);
                     assertThat(e.message()).contains("A default profile already exists");
                     assertThat(e.hints()).isNotEmpty();
-                    assertThat(e.hints().getFirst().command()).contains("config login --name <profile>");
+                    assertThat(e.hints().getFirst().command()).contains("config login <profile>");
                 });
 
             // Ensure config file was untouched
@@ -1869,16 +1946,16 @@ public class LoginCmdTest {
                 modCtx.createWebProfile(ProfileName.DEFAULT, AstraToken.mkUnsafe("old-token"), "refresh-0", java.time.Instant.now().plusSeconds(3600), AstraEnvironment.PROD)
             );
 
-            val result = new LoginOperation(ctx.get(), new LoginRequest(
+            val result = new LoginOperation(ctx.get(), new WebLoginGatewayImpl(ctx.get()), new LoginRequest(
                 Optional.of("http://127.0.0.1:1/v1/login"),
                 Optional.empty(),
-                false, Optional.empty(), List.of(), Optional.empty()
+                false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
             ), url -> {
                 throw new AssertionError("Browser must not be opened");
             }).execute();
 
             assertThat(result)
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginOperation.LoginError.class))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
                 .satisfies(e -> {
                     assertThat(e.exitCode()).isEqualTo(com.dtsx.astra.cli.core.output.ExitCode.VALIDATION_ISSUE);
                     assertThat(e.message()).contains("A default profile already exists");
@@ -1904,7 +1981,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("work")),
-                    false, Optional.empty(), List.of(), Optional.empty()
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -1912,8 +1989,8 @@ public class LoginCmdTest {
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
                 val result = future.get(10, TimeUnit.SECONDS);
-                assertThat(result).isInstanceOf(LoginOperation.LoginSuccess.class);
-                val success = (LoginOperation.LoginSuccess) result;
+                assertThat(result).isInstanceOf(LoginSuccess.class);
+                val success = (LoginSuccess) result;
                 assertThat(success.profileName()).isEqualTo(ProfileName.mkUnsafe("work"));
                 assertThat(success.isDefault()).isFalse();
 
@@ -1944,7 +2021,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.mkUnsafe("work")),
-                    true, Optional.empty(), List.of(), Optional.empty()
+                    true, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -1952,8 +2029,8 @@ public class LoginCmdTest {
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
                 val result = future.get(10, TimeUnit.SECONDS);
-                assertThat(result).isInstanceOf(LoginOperation.LoginSuccess.class);
-                val success = (LoginOperation.LoginSuccess) result;
+                assertThat(result).isInstanceOf(LoginSuccess.class);
+                val success = (LoginSuccess) result;
                 assertThat(success.profileName()).isEqualTo(ProfileName.mkUnsafe("work"));
                 assertThat(success.isDefault()).isTrue();
 
@@ -1980,7 +2057,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.of(ProfileName.DEFAULT),
-                    true, Optional.empty(), List.of(), Optional.empty()
+                    true, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -1988,8 +2065,8 @@ public class LoginCmdTest {
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
                 val result = future.get(10, TimeUnit.SECONDS);
-                assertThat(result).isInstanceOf(LoginOperation.LoginSuccess.class);
-                val success = (LoginOperation.LoginSuccess) result;
+                assertThat(result).isInstanceOf(LoginSuccess.class);
+                val success = (LoginSuccess) result;
                 assertThat(success.profileName()).isEqualTo(ProfileName.DEFAULT);
                 assertThat(success.isDefault()).isTrue();
 
@@ -2013,7 +2090,7 @@ public class LoginCmdTest {
                 val future = startOperation(new LoginRequest(
                     Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
                     Optional.empty(),
-                    true, Optional.empty(), List.of(), Optional.empty()
+                    true, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
                 ));
 
                 val authorizeUrl = waitForAuthorizeUrl();
@@ -2021,8 +2098,8 @@ public class LoginCmdTest {
                 sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
 
                 val result = future.get(10, TimeUnit.SECONDS);
-                assertThat(result).isInstanceOf(LoginOperation.LoginSuccess.class);
-                val success = (LoginOperation.LoginSuccess) result;
+                assertThat(result).isInstanceOf(LoginSuccess.class);
+                val success = (LoginSuccess) result;
                 assertThat(success.profileName()).isEqualTo(ProfileName.DEFAULT);
                 assertThat(success.isDefault()).isTrue();
 
@@ -2033,25 +2110,5 @@ public class LoginCmdTest {
                 mockServer.stop(0);
             }
         }
-    }
-
-    // -----------------------------------------------------------------------------------------
-    // Utility
-    // -----------------------------------------------------------------------------------------
-
-    /** Parse an {@code application/x-www-form-urlencoded} body into a Map. */
-    private static Map<String, String> parseForm(String body) {
-        val result = new java.util.HashMap<String, String>();
-        if (body == null || body.isBlank()) return result;
-        for (val pair : body.split("&")) {
-            val kv = pair.split("=", 2);
-            if (kv.length == 2) {
-                result.put(
-                    URLDecoder.decode(kv[0], StandardCharsets.UTF_8),
-                    URLDecoder.decode(kv[1], StandardCharsets.UTF_8)
-                );
-            }
-        }
-        return result;
     }
 }

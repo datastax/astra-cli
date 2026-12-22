@@ -216,7 +216,7 @@ public class AstraConfig {
      * {@link ProfileModificationCtx#setDefault} makes a copy under a second name. Empty if it isn't a browser login.
      */
     public List<ProfileName> profilesSharingLogin(ProfileName profileName) {
-        val target = lookupSection(profileName.unwrap()).filter(AstraConfig::isWebLogin);
+        val target = lookupSection(profileName.unwrap()).filter(this::isWebLogin);
 
         if (target.isEmpty()) {
             return List.of();
@@ -224,13 +224,13 @@ public class AstraConfig {
         val secret = loginSecret(target.get());
 
         return backingIniFile.getSections().stream()
-            .filter(AstraConfig::isWebLogin)
+            .filter(this::isWebLogin)
             .filter((s) -> secret.equals(loginSecret(s)))
             .map((s) -> ProfileName.mkUnsafe(s.name()))
             .toList();
     }
 
-    private static boolean isWebLogin(IniSection section) {
+    private boolean isWebLogin(IniSection section) {
         return section.lookupKey(TOKEN_KEY).isEmpty()
             && (section.lookupKey(TOKEN_EXPIRES_AT_KEY).isPresent()
                 || section.lookupKey(SESSION_TOKEN_KEY).isPresent()
@@ -238,7 +238,7 @@ public class AstraConfig {
     }
 
     /** What identifies a login: its refresh token, or its session token. */
-    private static String loginSecret(IniSection section) {
+    private String loginSecret(IniSection section) {
         return section.lookupKey(REFRESH_TOKEN_KEY).filter(r -> !r.isBlank())
             .or(() -> section.lookupKey(SESSION_TOKEN_KEY))
             .orElse("");

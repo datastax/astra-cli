@@ -38,20 +38,17 @@ public class ConfigLoginCmdScopeOutputTest {
     }
 
     @Test
-    void granted_scope_without_a_requested_scope_prints_the_granted_scope() {
+    void granted_scope_without_a_requested_scope_is_not_printed() {
         val text = render(new LoginSuccess(WEB, false, Optional.empty(), Optional.of("astra:db:read")));
 
-        assertThat(text).contains("Scope: astra:db:read");
-        assertThat(text).doesNotContain("Requested");
-        assertThat(text).doesNotContain("Granted");
+        assertThat(text).doesNotContain("astra:db:read");
     }
 
     @Test
-    void matching_scope_prints_once_without_a_difference_note() {
+    void matching_scope_is_not_printed() {
         val text = render(new LoginSuccess(WEB, false, Optional.of("astra:db:read"), Optional.of("astra:db:read")));
 
-        assertThat(text).contains("Scope: astra:db:read");
-        assertThat(text).doesNotContain("Requested");
+        assertThat(text).doesNotContain("astra:db:read");
         assertThat(text).doesNotContain("different");
     }
 
