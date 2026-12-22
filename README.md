@@ -121,7 +121,7 @@ Each profile holds one kind of credential:
 
 ### Commands that need an AstraCS token
 
-`astra db cqlsh`, `astra db dsbulk`, `astra dotenv` and `astra db create-dotenv` need an AstraCS token. With a login profile they stop and list the profiles that hold one. `astra token get` still works with a login profile and notes that the token is a short-lived JWT.
+`astra db cqlsh`, `astra db dsbulk`, `astra dotenv` and `astra db create-dotenv` need an AstraCS token. With a login profile they stop and list the profiles that hold one. `astra token get` still works with a login profile.
 
 ### Using the CLI without a credentials file
 

@@ -3,6 +3,7 @@ package com.dtsx.astra.cli.operations.db.cqlsh;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.datatypes.Either;
+import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.core.models.DbRef;
 import com.dtsx.astra.cli.core.models.RegionRef;
 import com.dtsx.astra.cli.gateways.db.DbGateway;
@@ -31,6 +32,7 @@ public class DbCqlshStartOperation extends AbstractCqlshExeOperation<CqlshReques
         int requestTimeout,
         Optional<RegionRef> region,
         Profile profile,
+        AstraToken token,
         Supplier<String> readStdin,
         boolean captureOutput
     ) implements CoreCqlshOptions {}
@@ -50,7 +52,7 @@ public class DbCqlshStartOperation extends AbstractCqlshExeOperation<CqlshReques
         commands.add("-u");
         commands.add("token");
         commands.add("-p");
-        commands.add(request.profile().token().unsafeUnwrap());
+        commands.add(request.token().unsafeUnwrap());
         commands.add("-b");
         commands.add(scbFile.toString());
 
