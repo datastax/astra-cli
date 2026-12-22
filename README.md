@@ -129,7 +129,7 @@ Each profile holds one kind of credential:
 astra config login [<profile>] [-d/--default] [--env prod|dev|test] [--db-endpoint <endpoint>[,<endpoint>...]] [--scope "<scopes>"]
 ```
 
-- When no profile named `default` exists yet, `astra config login` saves to `default`. When a `default` profile already exists, the `<profile>` name is required.
+- When no profile named `default` exists yet, `astra config login` without a name saves to a profile named after the organization and makes it the default. It saves to `default` if the server does not send the organization name, or if that name belongs to an AstraCS profile. When a `default` profile already exists, the `<profile>` name is required.
 - Pass `-d` / `--default` to set the created profile as the default profile.
 - The organization and role are chosen in the browser. There is no role flag.
 - `--db-endpoint <endpoint>` requests access to those databases: each endpoint is sent as an RFC 8707 `resource`. Pass a comma-separated list (or repeat the flag) to request several databases, which must all be in the same Astra environment. `--scope` requests a space-delimited scope. The consent screen can preselect or narrow what you asked for; if the granted scope differs from the requested one, the CLI tells you.
