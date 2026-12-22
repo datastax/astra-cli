@@ -7,6 +7,9 @@ import com.dtsx.astra.cli.core.datatypes.Either;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
 import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
+import com.dtsx.astra.cli.core.models.RefreshToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.core.parsers.ini.IniFile;
 import com.dtsx.astra.cli.core.parsers.ini.IniParseException;
@@ -119,17 +122,17 @@ public class AstraConfig {
 
         // a session token is a JWT, which AstraToken.parse rejects (it only accepts AstraCS: tokens)
         val token = (useAppToken)
-            ? AstraToken.parse(tokenStr).getRight(msg ->
+            ? (AuthToken) AstraToken.parse(tokenStr).getRight(msg ->
                 new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing @'!" + TOKEN_KEY + "!@: " + msg), configFile)
             )
-            : AstraToken.mkUnsafe(tokenStr);
+            : SessionToken.mkUnsafe(tokenStr);
 
         val env = lookupEnvironment(section)
             .getRight(msg ->
                 new AstraConfigFileException(invalidProfileMsg(section.name(), msg), configFile)
             );
 
-        return new Profile(Optional.of(profileName), token, env, useAppToken ? Profile.TokenKind.ASTRA_CS : Profile.TokenKind.SESSION);
+        return new Profile(Optional.of(profileName), token, env);
     }
 
     private static String invalidProfileMsg(String profileName, String issue) {
@@ -287,11 +290,11 @@ public class AstraConfig {
         /**
          * Creates a profile holding the access token of a browser login, plus its refresh token and expiry.
          */
-        public void createWebProfile(ProfileName name, AstraToken accessToken, String refreshToken, Instant expiresAt, AstraEnvironment env) {
+        public void createWebProfile(ProfileName name, SessionToken accessToken, RefreshToken refreshToken, Instant expiresAt, AstraEnvironment env) {
             iniTransforms.add(ini -> {
                 ini.addSection(name.unwrap(), new TreeMap<>() {{
                     put(SESSION_TOKEN_KEY, accessToken.unsafeUnwrap());
-                    put(REFRESH_TOKEN_KEY, refreshToken);
+                    put(REFRESH_TOKEN_KEY, refreshToken.unsafeUnwrap());
                     put(TOKEN_EXPIRES_AT_KEY, String.valueOf(expiresAt.getEpochSecond()));
                     if (env != PROD) {
                         put(ENV_KEY, env.name());

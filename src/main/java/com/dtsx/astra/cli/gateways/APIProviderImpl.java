@@ -36,7 +36,7 @@ import static com.dtsx.astra.cli.core.output.ExitCode.UNIQUENESS_ISSUE;
 @RequiredArgsConstructor
 public class APIProviderImpl implements APIProvider {
     private final CliContext ctx;
-    private final AstraToken token;
+    private final AuthToken token;
     private final AstraEnvironment env;
     private final DbCache dbCache;
     private final PcuCache pcuCache;

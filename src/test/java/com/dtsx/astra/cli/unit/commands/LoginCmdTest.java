@@ -1,9 +1,10 @@
 package com.dtsx.astra.cli.unit.commands;
 
+import com.dtsx.astra.cli.core.models.RefreshToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
-import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.gateways.weblogin.WebLoginGatewayImpl;
 import com.dtsx.astra.cli.operations.LoginOperation;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginError;
@@ -1424,7 +1425,7 @@ public class LoginCmdTest {
         @SneakyThrows
         void refreshes_an_existing_session_profile_in_place() {
             AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
-                modCtx.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), "refresh-0", java.time.Instant.now().plusSeconds(3600), AstraEnvironment.PROD)
+                modCtx.createWebProfile(ProfileName.mkUnsafe("work"), SessionToken.mkUnsafe(JWT), RefreshToken.mkUnsafe("refresh-0"), java.time.Instant.now().plusSeconds(3600), AstraEnvironment.PROD)
             );
 
             assertThat(loginReturning("work", NEW_JWT)).isInstanceOf(LoginSuccess.class);
@@ -1943,7 +1944,7 @@ public class LoginCmdTest {
         @SneakyThrows
         void no_name_when_default_session_profile_exists_fails_immediately() {
             AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
-                modCtx.createWebProfile(ProfileName.DEFAULT, AstraToken.mkUnsafe("old-token"), "refresh-0", java.time.Instant.now().plusSeconds(3600), AstraEnvironment.PROD)
+                modCtx.createWebProfile(ProfileName.DEFAULT, SessionToken.mkUnsafe("old-token"), RefreshToken.mkUnsafe("refresh-0"), java.time.Instant.now().plusSeconds(3600), AstraEnvironment.PROD)
             );
 
             val result = new LoginOperation(ctx.get(), new WebLoginGatewayImpl(ctx.get()), new LoginRequest(

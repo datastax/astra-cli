@@ -4,8 +4,9 @@ import com.datastax.astra.internal.api.AstraApiEndpoint;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
-import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.core.models.DbRef;
+import com.dtsx.astra.cli.core.models.RefreshToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.core.output.ExitCode;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway;
@@ -341,7 +342,7 @@ public class LoginOperation implements Operation<LoginResult> {
         }
 
         try {
-            val token = AstraToken.mkUnsafe(exchange.accessToken());
+            val token = exchange.accessToken();
             val expiresAt = Instant.now().plusSeconds(exchange.expiresIn());
 
             config.modify(modCtx -> {
@@ -354,7 +355,7 @@ public class LoginOperation implements Operation<LoginResult> {
             });
 
             val isDefault = profileName.isDefault() || request.setAsDefault();
-            return new LoginSuccess(profileName, isDefault, scope, grantedScope(exchange.accessToken(), exchange.scope()));
+            return new LoginSuccess(profileName, isDefault, scope, grantedScope(exchange.accessToken().unsafeUnwrap(), exchange.scope()));
         } catch (Exception e) {
             revokeAfterFailedSave(discovery, exchange);
             throw e;
@@ -386,7 +387,7 @@ public class LoginOperation implements Operation<LoginResult> {
 
     /** The server has issued a token that will not be saved, so revoke it, and say so when that is not possible. */
     private void revokeAfterFailedSave(Discovery discovery, ExchangeOutcome exchange) {
-        val tokenToRevoke = exchange.refreshToken();
+        val tokenToRevoke = exchange.refreshToken().unsafeUnwrap();
 
         if (discovery.revocationEndpoint() == null) {
             ctx.log().warn("The login profile could not be saved, and the login server does not advertise a revocation endpoint, so the token it issued stays valid until it expires.");
@@ -531,8 +532,8 @@ public class LoginOperation implements Operation<LoginResult> {
     // -----------------------------------------------------------------------------------------
 
     /** On success {@code accessToken}, {@code refreshToken} and {@code expiresIn} are set and {@code error} is null; on failure only {@code error} is set. {@code scope} is the token response's, when it has one. */
-    private record ExchangeOutcome(String accessToken, String refreshToken, long expiresIn, String scope, String error) {
-        static ExchangeOutcome ok(String accessToken, String refreshToken, long expiresIn, String scope) { return new ExchangeOutcome(accessToken, refreshToken, expiresIn, scope, null); }
+    private record ExchangeOutcome(SessionToken accessToken, RefreshToken refreshToken, long expiresIn, String scope, String error) {
+        static ExchangeOutcome ok(SessionToken accessToken, RefreshToken refreshToken, long expiresIn, String scope) { return new ExchangeOutcome(accessToken, refreshToken, expiresIn, scope, null); }
         static ExchangeOutcome failure(String error) { return new ExchangeOutcome(null, null, 0, null, error); }
     }
 
@@ -588,7 +589,7 @@ public class LoginOperation implements Operation<LoginResult> {
                 " expires_in=", String.valueOf(expiresIn), " refresh_token=present");
             logTokenClaims(accessToken);
 
-            return ExchangeOutcome.ok(accessToken, refreshToken, expiresIn, nonBlank(body.path("scope").asText("")).orElse(null));
+            return ExchangeOutcome.ok(SessionToken.mkUnsafe(accessToken), RefreshToken.mkUnsafe(refreshToken), expiresIn, nonBlank(body.path("scope").asText("")).orElse(null));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return ExchangeOutcome.failure("Token exchange was interrupted.");

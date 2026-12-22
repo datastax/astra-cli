@@ -1,6 +1,7 @@
 package com.dtsx.astra.cli.core.config;
 
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -12,27 +13,18 @@ import java.util.Optional;
 @ToString
 @EqualsAndHashCode
 public class Profile {
-    // SESSION: browser-login JWT (ASTRA_SESSION_TOKEN). ASTRA_CS: AstraCS token (ASTRA_DB_APPLICATION_TOKEN).
-    public enum TokenKind { SESSION, ASTRA_CS }
-
     private final Optional<ProfileName> name;
-    private final AstraToken token;
+    private final AuthToken token;
     private final AstraEnvironment env;
-    private final TokenKind tokenKind;
 
-    public Profile(Optional<ProfileName> name, AstraToken token, AstraEnvironment env) {
-        this(name, token, env, TokenKind.ASTRA_CS);
-    }
-
-    public Profile(Optional<ProfileName> name, AstraToken token, AstraEnvironment env, TokenKind tokenKind) {
+    public Profile(Optional<ProfileName> name, AuthToken token, AstraEnvironment env) {
         this.name = name;
         this.token = token;
         this.env = env;
-        this.tokenKind = tokenKind;
     }
 
     public boolean isSessionToken() {
-        return tokenKind == TokenKind.SESSION;
+        return token instanceof SessionToken;
     }
 
     public boolean isDefault() {

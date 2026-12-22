@@ -1,11 +1,12 @@
 package com.dtsx.astra.cli.unit.core.config;
 
+import com.dtsx.astra.cli.core.models.RefreshToken;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
-import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
@@ -42,6 +43,7 @@ public class AstraConfigTest {
             val profile = AstraConfig.readAstraConfigFile(ctx.get(), path, false).lookupProfile(ProfileName.mkUnsafe("work")).orElseThrow();
 
             assertThat(profile.isSessionToken()).isTrue();
+            assertThat(profile.token()).isInstanceOf(SessionToken.class);
             assertThat(profile.token().unsafeUnwrap()).isEqualTo(JWT);
         }
 
@@ -78,7 +80,7 @@ public class AstraConfigTest {
         @Test
         public void stores_the_session_token_with_its_refresh_token_and_expiry() {
             val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
-            config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe("work"), AstraToken.mkUnsafe(JWT), "refresh-a", EXPIRES_AT, AstraEnvironment.PROD));
+            config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe("work"), SessionToken.mkUnsafe(JWT), RefreshToken.mkUnsafe("refresh-a"), EXPIRES_AT, AstraEnvironment.PROD));
 
             val section = config.lookupSection("work").orElseThrow();
             assertThat(section.lookupKey(AstraConfig.SESSION_TOKEN_KEY)).hasValue(JWT);

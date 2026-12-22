@@ -1,5 +1,7 @@
 package com.dtsx.astra.cli.commands.db.dsbulk;
 
+import com.dtsx.astra.cli.commands.AstraTokenRequirement;
+import com.dtsx.astra.cli.commands.RequiresAstraToken;
 import com.dtsx.astra.cli.core.CliConstants.$Db;
 import com.dtsx.astra.cli.core.CliConstants.$Keyspace;
 import com.dtsx.astra.cli.core.CliConstants.$Regions;
@@ -9,6 +11,7 @@ import com.dtsx.astra.cli.core.models.DbRef;
 import com.dtsx.astra.cli.core.models.RegionRef;
 import com.dtsx.astra.cli.core.output.prompters.specific.DbRefPrompter;
 import com.dtsx.astra.cli.utils.CliUtils;
+import lombok.experimental.Delegate;
 import lombok.val;
 import org.jetbrains.annotations.MustBeInvokedByOverriders;
 import picocli.CommandLine.Option;
@@ -20,7 +23,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-public abstract class AbstractDsbulkExecWithCoreOptsCmd extends AbstractDsbulkExecCmd {
+public abstract class AbstractDsbulkExecWithCoreOptsCmd extends AbstractDsbulkExecCmd implements RequiresAstraToken {
+    @Delegate(types = RequiresAstraToken.class)
+    private final AstraTokenRequirement astraReq = new AstraTokenRequirement(this::profile);
     @Parameters(
         arity = "0..1",
         completionCandidates = DbNamesCompletion.class,
@@ -96,11 +101,6 @@ public abstract class AbstractDsbulkExecWithCoreOptsCmd extends AbstractDsbulkEx
     public List<String> $extraArgs = List.of();
 
     public DbRef $dbRef;
-
-    @Override
-    protected boolean requiresAstraCsToken() {
-        return true;
-    }
 
     @Override
     @MustBeInvokedByOverriders
