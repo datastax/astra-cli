@@ -173,7 +173,7 @@ public class LoginOperation implements Operation<LoginResult> {
 
         val loginUrl = request.loginBaseUrl().or(env::getLoginUrl);
         if (loginUrl.isEmpty()) {
-            return new LoginError("The login server of the " + env + " environment is not known yet; pass --login-url <url> to log in to it.");
+            return new LoginError("The " + env + " environment has no built-in login server; pass --login-url <url> to log in to it.");
         }
 
         val scope = request.scope()
