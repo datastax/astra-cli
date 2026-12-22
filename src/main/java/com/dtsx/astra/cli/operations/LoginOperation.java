@@ -99,7 +99,7 @@ public class LoginOperation implements Operation<LoginResult> {
      * What the user asked for with {@code astra config login}. Everything here is a request; the consent screen can narrow what is granted.
      *
      * @param loginBaseUrl Overrides the login URL of the environment; its origin is the issuer the authorization server metadata must match.
-     * @param profileName  Profile to create or overwrite. Empty means one named after the org, else {@code default}.
+     * @param profileName  Profile to create or overwrite. Empty means the login profile already held for the org, else a new one named after the org, else {@code default}.
      * @param setAsDefault Whether the new profile also becomes the default profile.
      * @param resource     RFC 8707 resource indicator to send. Overrides the ones derived from {@code database}; with neither, no resource is sent.
      * @param database     Database endpoints to request; the database URL derived from each is sent as a {@code resource}.
@@ -144,16 +144,7 @@ public class LoginOperation implements Operation<LoginResult> {
             ? ""
             : " -cf " + config.backingFile();
 
-        if (request.profileName().isEmpty() && config.profileExists(ProfileName.DEFAULT)) {
-            return new LoginError(
-                "A default profile already exists in the configuration file. Please provide a profile name.",
-                List.of(new Hint("Log in with a profile name:", "${cli.name} config login <profile>" + configFileOpt)),
-                ExitCode.VALIDATION_ISSUE
-            );
-        }
-
-        val profileName = request.profileName().orElse(ProfileName.DEFAULT);
-        val astraCsError = astraCsProfileError(config, profileName);
+        val astraCsError = astraCsProfileError(config);
         if (astraCsError.isPresent()) {
             return astraCsError.get();
         }
@@ -181,7 +172,7 @@ public class LoginOperation implements Operation<LoginResult> {
             .filter(s -> !s.isEmpty());
 
         val issuer = issuerFor(loginUrl.get());
-        ctx.log().debug("Login: profile=", profileName.unwrap(), " issuer=", issuer,
+        ctx.log().debug("Login: profile=", request.profileName().map(ProfileName::unwrap).orElse("<picked after login>"), " issuer=", issuer,
             " resource=", resources.isEmpty() ? "<none>" : String.join(" ", resources), " scope=", scope.orElse("<none>"));
 
         final Discovery discovery;
@@ -285,7 +276,7 @@ public class LoginOperation implements Operation<LoginResult> {
                 return new LoginCancelled();
             }
 
-            return completeLogin(callbackHolder.get(), discovery, expectedState, codeVerifier, redirectUri, scope, resources, env, profileName);
+            return completeLogin(callbackHolder.get(), discovery, expectedState, codeVerifier, redirectUri, scope, resources, env, configFileOpt);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new LoginCancelled();
@@ -304,7 +295,7 @@ public class LoginOperation implements Operation<LoginResult> {
         Optional<String> scope,
         List<String> resources,
         AstraEnvironment env,
-        ProfileName profileName
+        String configFileOpt
     ) {
         // RFC 9207: check the issuer before trusting anything else in the response, including error parameters.
         if (callback.iss().isEmpty() || !callback.iss().get().equals(discovery.issuer())) {
@@ -329,7 +320,7 @@ public class LoginOperation implements Operation<LoginResult> {
         // The profile is checked again because the browser step can take minutes, and the config is read before the code is spent
         // so that the only thing left to fail after the tokens exist is the save below.
         val config = AstraConfig.readAstraConfigFile(ctx, null, true);
-        val astraCsError = astraCsProfileError(config, profileName);
+        val astraCsError = astraCsProfileError(config);
         if (astraCsError.isPresent()) {
             return astraCsError.get();
         }
@@ -339,26 +330,35 @@ public class LoginOperation implements Operation<LoginResult> {
             return new LoginError(exchange.error());
         }
 
-        val orgProfileName = request.profileName().isEmpty()
-            ? exchange.orgName().flatMap(org -> usableProfileName(config, org))
-            : Optional.<ProfileName>empty();
-        val savedName = orgProfileName.orElse(profileName);
-        // an org named profile takes the place of 'default' as the first login, so it becomes the default too
-        val makeDefault = request.setAsDefault() || orgProfileName.isPresent();
-
-        // Profiles that hold a copy of the login being replaced (the default one, see setDefault) would otherwise keep its old token.
-        val copiesOfReplacedLogin = config.profilesSharingLogin(savedName).stream()
-            .filter(name -> !name.equals(savedName))
-            .toList();
-
-        // The login being replaced stays valid at the server until it is revoked. It is revoked with its own stored grant,
-        // because this login may have been made against a different login URL.
-        val replacedLogin = config.lookupProfile(savedName)
-            .filter(Profile::isSessionToken)
-            .map(old -> new ReplacedLogin(LogoutOperation.tokenToRevoke(config, savedName, old), config.lookupLoginGrant(savedName)));
-
         final LoginSuccess success;
+        final Optional<ReplacedLogin> replacedLogin;
         try {
+            val target = request.profileName().or(() -> pickProfile(config, env, exchange.accessToken(), exchange.orgName()));
+
+            if (target.isEmpty()) {
+                revokeAfterFailedSave(discovery, exchange);
+                return new LoginError(
+                    "Could not tell which profile to save this login to, and a default profile already exists. Please provide a profile name.",
+                    List.of(new Hint("Log in with a profile name:", "${cli.name} config login <profile>" + configFileOpt)),
+                    ExitCode.VALIDATION_ISSUE
+                );
+            }
+
+            val savedName = target.get();
+            // without a name, the first profile to be saved also becomes the default
+            val makeDefault = request.setAsDefault() || (request.profileName().isEmpty() && !config.profileExists(ProfileName.DEFAULT));
+
+            // Profiles that hold a copy of the login being replaced (the default one, see setDefault) would otherwise keep its old token.
+            val copiesOfReplacedLogin = config.profilesSharingLogin(savedName).stream()
+                .filter(name -> !name.equals(savedName))
+                .toList();
+
+            // The login being replaced stays valid at the server until it is revoked. It is revoked with its own stored grant,
+            // because this login may have been made against a different login URL.
+            replacedLogin = config.lookupProfile(savedName)
+                .filter(Profile::isSessionToken)
+                .map(old -> new ReplacedLogin(LogoutOperation.tokenToRevoke(config, savedName, old), config.lookupLoginGrant(savedName)));
+
             val token = exchange.accessToken();
             val expiresAt = Instant.now().plusSeconds(exchange.expiresIn());
 
@@ -382,7 +382,7 @@ public class LoginOperation implements Operation<LoginResult> {
                 }
             });
 
-            val isDefault = savedName.isDefault() || makeDefault;
+            val isDefault = savedName.isDefault() || makeDefault || copiesOfReplacedLogin.contains(ProfileName.DEFAULT);
             success = new LoginSuccess(savedName, isDefault, scope, grantedScope(exchange.accessToken().unsafeUnwrap(), exchange.scope()));
         } catch (Exception e) {
             revokeAfterFailedSave(discovery, exchange);
@@ -406,22 +406,66 @@ public class LoginOperation implements Operation<LoginResult> {
         ctx.log().debug("Login: revoking the replaced login: ", revocation.name());
     }
 
-    /** The org's name as a profile name, unless it cannot be one or an AstraCS profile already has it. */
-    private Optional<ProfileName> usableProfileName(AstraConfig config, String orgName) {
-        return ProfileName.parse(orgName).fold(_ -> Optional.<ProfileName>empty(), Optional::of)
-            .filter(name -> !name.unwrap().matches("(?s).*[\\[\\]\\r\\n].*"))
-            .filter(name -> config.lookupProfile(name).map(Profile::isSessionToken).orElse(true));
+    /**
+     * The profile for a login without a name: the login profile already held for this org and environment, whatever it
+     * is called now, else a new one named after the org, else {@code default}. Empty when all of those are unavailable.
+     * Never a profile holding an AstraCS token.
+     */
+    private Optional<ProfileName> pickProfile(AstraConfig config, AstraEnvironment env, SessionToken accessToken, Optional<String> orgName) {
+        val orgProfileName = orgName.flatMap(LoginOperation::asProfileName);
+        val orgId = orgClaim(accessToken.unsafeUnwrap());
+
+        val matches = config.profiles().stream()
+            .filter(p -> p.isSessionToken() && p.env().equals(env))
+            .filter(p -> orgId.isPresent() && orgClaim(p.token().unsafeUnwrap()).equals(orgId))
+            .map(Profile::nameOrDefault)
+            .toList();
+
+        val renamable = matches.stream().filter(name -> !name.isDefault()).toList();
+
+        final Optional<ProfileName> existing;
+        if (renamable.size() > 1) {
+            existing = renamable.stream().filter(name -> config.profilesSharingLogin(name).contains(ProfileName.DEFAULT)).findFirst()
+                .or(() -> renamable.stream().filter(name -> orgProfileName.equals(Optional.of(name))).findFirst());
+        } else {
+            existing = renamable.stream().findFirst().or(() -> matches.stream().findFirst());
+        }
+
+        val picked = existing
+            .or(() -> orgProfileName.filter(name -> !config.profileExists(name)))
+            .or(() -> Optional.of(ProfileName.DEFAULT).filter(name -> !config.profileExists(name)));
+
+        picked.ifPresent(config::lookupProfile); // refuses a duplicated name, which saving would otherwise remove every copy of
+        return picked;
     }
 
-    private Optional<LoginError> astraCsProfileError(AstraConfig config, ProfileName profileName) {
-        val existing = config.lookupProfile(profileName);
+    /** The org's name as a profile name, if it can be one. */
+    private static Optional<ProfileName> asProfileName(String orgName) {
+        return ProfileName.parse(orgName).fold(_ -> Optional.<ProfileName>empty(), Optional::of)
+            .filter(name -> !name.unwrap().matches("(?s).*[\\[\\]\\r\\n].*"));
+    }
 
-        if (existing.isPresent() && !existing.get().isSessionToken()) {
-            return Optional.of(new LoginError("Profile '" + profileName.unwrap() + "' holds an AstraCS token (ASTRA_DB_APPLICATION_TOKEN), which login does not overwrite. "
+    /** The {@code org} claim of a session token. Reads expired tokens too; empty when the token is not a readable JWT. */
+    private static Optional<String> orgClaim(String jwt) {
+        try {
+            val parts = jwt.split("\\.");
+            return parts.length < 2
+                ? Optional.empty()
+                : nonBlank(JsonUtils.objectMapper().readTree(Base64.getUrlDecoder().decode(parts[1])).path("org").asText(""));
+        } catch (IOException | IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
+    private Optional<LoginError> astraCsProfileError(AstraConfig config) {
+        val profileName = request.profileName();
+
+        if (profileName.flatMap(config::lookupProfile).filter(p -> !p.isSessionToken()).isPresent()) {
+            return Optional.of(new LoginError("Profile '" + profileName.get().unwrap() + "' holds an AstraCS token (ASTRA_DB_APPLICATION_TOKEN), which login does not overwrite. "
                 + "Pass a different profile name to log in under it."));
         }
 
-        if (request.setAsDefault() && !profileName.isDefault()) {
+        if (request.setAsDefault() && !profileName.map(ProfileName::isDefault).orElse(false)) {
             val defaultProfile = config.lookupProfile(ProfileName.DEFAULT);
             if (defaultProfile.isPresent() && !defaultProfile.get().isSessionToken()) {
                 val tokenDuplicateExists = config.profiles().stream()

@@ -1929,9 +1929,158 @@ public class LoginCmdTest {
             assertThat(AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("taken")).orElseThrow().isSessionToken()).isFalse();
         }
 
+        private int logins = 0;
+        private final java.util.concurrent.atomic.AtomicReference<String> revoked = new java.util.concurrent.atomic.AtomicReference<>();
+
+        private static String orgJwt(String orgId, String subject) {
+            val payload = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(("{\"org\":\"" + orgId + "\",\"sub\":\"" + subject + "\"}").getBytes(StandardCharsets.UTF_8));
+            return "eyJhbGciOiJSUzI1NiJ9." + payload + ".sig";
+        }
+
+        /** Logs in without a profile name; {@code orgName} is left out of the token response when null. */
+        @SneakyThrows
+        private LoginResult loginWithoutName(String jwt, String orgName) {
+            val mockServer = newMockAuthServer();
+            mockServer.createContext("/v2/oauth/token", exchange -> respond(exchange, 200, "application/json",
+                "{\"access_token\":\"" + jwt + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"refresh-" + jwt + "\""
+                    + (orgName == null ? "" : ",\"org_name\":\"" + orgName + "\"") + "}"));
+            mockServer.createContext("/v2/oauth/revoke", exchange -> {
+                revoked.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                respond(exchange, 200, "application/json", "{}");
+            });
+            mockServer.start();
+
+            try {
+                val future = startOperation(new LoginRequest(
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.empty(),
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
+                ));
+                val authorizeUrl = waitForAuthorizeUrl(logins++);
+                assertThat(authorizeUrl).isNotNull();
+                sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
+                return future.get(10, TimeUnit.SECONDS);
+            } finally {
+                mockServer.stop(0);
+            }
+        }
+
+        private void saveLogin(String name, String jwt, AstraEnvironment env) {
+            AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
+                modCtx.createWebProfile(ProfileName.mkUnsafe(name), SessionToken.mkUnsafe(jwt), RefreshToken.mkUnsafe("refresh-" + name), java.time.Instant.now().minusSeconds(60), env)
+            );
+        }
+
+        private Optional<String> tokenOf(String name) {
+            return AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe(name)).map(p -> p.token().unsafeUnwrap());
+        }
+
+        private static void assertSavedTo(LoginResult result, String name, boolean isDefault) {
+            assertThat(result)
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginSuccess.class))
+                .satisfies(s -> {
+                    assertThat(s.profileName()).isEqualTo(ProfileName.mkUnsafe(name));
+                    assertThat(s.isDefault()).isEqualTo(isDefault);
+                });
+        }
+
+        @Test
+        void a_renamed_profile_is_updated_on_the_next_login_without_a_name() {
+            loginWithoutName(orgJwt("org-1", "first"), "My Org");
+            AstraConfig.readAstraConfigFile(ctx.get(), null, false).modify(modCtx ->
+                modCtx.renameProfile(ProfileName.mkUnsafe("My Org"), ProfileName.mkUnsafe("mine"))
+            );
+
+            val jwt = orgJwt("org-1", "second");
+            assertSavedTo(loginWithoutName(jwt, "My Org"), "mine", true);
+
+            assertThat(tokenOf("mine")).hasValue(jwt);
+            assertThat(tokenOf("default")).hasValue(jwt);
+            assertThat(tokenOf("My Org")).isEmpty();
+        }
+
+        @Test
+        void a_new_org_gets_a_profile_named_after_it_when_a_default_exists() {
+            val oldJwt = orgJwt("org-1", "first");
+            saveLogin("default", oldJwt, AstraEnvironment.PROD);
+
+            val jwt = orgJwt("org-2", "second");
+            assertSavedTo(loginWithoutName(jwt, "Other Org"), "Other Org", false);
+
+            assertThat(tokenOf("Other Org")).hasValue(jwt);
+            assertThat(tokenOf("default")).hasValue(oldJwt);
+        }
+
+        @Test
+        void a_default_login_for_the_same_org_is_updated() {
+            saveLogin("default", orgJwt("org-1", "first"), AstraEnvironment.PROD);
+
+            val jwt = orgJwt("org-1", "second");
+            assertSavedTo(loginWithoutName(jwt, "My Org"), "default", true);
+
+            assertThat(tokenOf("default")).hasValue(jwt);
+            assertThat(tokenOf("My Org")).isEmpty();
+        }
+
+        @Test
+        void a_login_to_the_same_org_in_another_environment_is_left_alone() {
+            val devJwt = orgJwt("org-1", "first");
+            saveLogin("dev", devJwt, AstraEnvironment.DEV);
+
+            assertSavedTo(loginWithoutName(orgJwt("org-1", "second"), "My Org"), "My Org", true);
+
+            assertThat(tokenOf("dev")).hasValue(devJwt);
+        }
+
+        @Test
+        void of_several_logins_to_the_org_the_one_default_is_a_copy_of_is_updated() {
+            val otherJwt = orgJwt("org-1", "other");
+            saveLogin("a", otherJwt, AstraEnvironment.PROD);
+            saveLogin("b", orgJwt("org-1", "b"), AstraEnvironment.PROD);
+            AstraConfig.readAstraConfigFile(ctx.get(), null, false).modify(modCtx -> modCtx.setDefault(ProfileName.mkUnsafe("b")));
+
+            val jwt = orgJwt("org-1", "new");
+            assertSavedTo(loginWithoutName(jwt, null), "b", true);
+
+            assertThat(tokenOf("b")).hasValue(jwt);
+            assertThat(tokenOf("default")).hasValue(jwt);
+            assertThat(tokenOf("a")).hasValue(otherJwt);
+        }
+
+        @Test
+        void without_an_org_name_and_with_another_orgs_default_a_name_is_asked_for_and_the_token_is_revoked() {
+            val oldJwt = orgJwt("org-1", "first");
+            saveLogin("default", oldJwt, AstraEnvironment.PROD);
+            val jwt = orgJwt("org-2", "second");
+
+            assertThat(loginWithoutName(jwt, null))
+                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
+                .satisfies(e -> {
+                    assertThat(e.exitCode()).isEqualTo(com.dtsx.astra.cli.core.output.ExitCode.VALIDATION_ISSUE);
+                    assertThat(e.message()).contains("provide a profile name");
+                    assertThat(e.hints().getFirst().command()).contains("config login <profile>");
+                });
+
+            assertThat(HttpUtils.formDecode(revoked.get())).containsEntry("token", "refresh-" + jwt);
+            assertThat(tokenOf("default")).hasValue(oldJwt);
+            assertThat(AstraConfig.readAstraConfigFile(ctx.get(), null, false).profiles()).hasSize(1);
+        }
+
+        @Test
+        void an_astracs_default_profile_does_not_block_a_login_without_a_name() {
+            AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
+                modCtx.createProfile(ProfileName.DEFAULT, Fixtures.Token, AstraEnvironment.PROD)
+            );
+
+            assertSavedTo(loginWithoutName(orgJwt("org-1", "first"), "My Org"), "My Org", false);
+
+            assertThat(tokenOf("default")).hasValue(Fixtures.Token.unsafeUnwrap());
+        }
+
         @Test
         @SneakyThrows
-        void no_name_when_default_already_exists_fails_immediately_before_browser_step() {
+        void default_flag_with_an_astracs_default_profile_fails_before_the_browser_step() {
             AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
                 modCtx.createProfile(ProfileName.DEFAULT, Fixtures.Token, AstraEnvironment.PROD)
             );
@@ -1940,51 +2089,15 @@ public class LoginCmdTest {
             val result = new LoginOperation(ctx.get(), new WebLoginGatewayImpl(ctx.get()), new LoginRequest(
                 Optional.of("http://127.0.0.1:1/v1/login"),
                 Optional.empty(),
-                false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
+                true, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
             ), url -> {
                 throw new AssertionError("Browser must not be opened");
             }).execute();
 
             assertThat(result)
                 .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
-                .satisfies(e -> {
-                    assertThat(e.exitCode()).isEqualTo(com.dtsx.astra.cli.core.output.ExitCode.VALIDATION_ISSUE);
-                    assertThat(e.message()).contains("A default profile already exists");
-                    assertThat(e.hints()).isNotEmpty();
-                    assertThat(e.hints().getFirst().command()).contains("config login <profile>");
-                });
-
-            // Ensure config file was untouched
-            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
-            val saved = config.lookupProfile(ProfileName.DEFAULT).orElseThrow();
-            assertThat(saved.isSessionToken()).isFalse();
-            assertThat(saved.token()).isEqualTo(Fixtures.Token);
-        }
-
-        @Test
-        @SneakyThrows
-        void no_name_when_default_session_profile_exists_fails_immediately() {
-            AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
-                modCtx.createWebProfile(ProfileName.DEFAULT, SessionToken.mkUnsafe("old-token"), RefreshToken.mkUnsafe("refresh-0"), java.time.Instant.now().plusSeconds(3600), AstraEnvironment.PROD)
-            );
-
-            val result = new LoginOperation(ctx.get(), new WebLoginGatewayImpl(ctx.get()), new LoginRequest(
-                Optional.of("http://127.0.0.1:1/v1/login"),
-                Optional.empty(),
-                false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
-            ), url -> {
-                throw new AssertionError("Browser must not be opened");
-            }).execute();
-
-            assertThat(result)
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
-                .satisfies(e -> {
-                    assertThat(e.exitCode()).isEqualTo(com.dtsx.astra.cli.core.output.ExitCode.VALIDATION_ISSUE);
-                    assertThat(e.message()).contains("A default profile already exists");
-                });
-
-            val saved = AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.DEFAULT).orElseThrow();
-            assertThat(saved.token().unsafeUnwrap()).isEqualTo("old-token");
+                .satisfies(e -> assertThat(e.message()).contains("--default"));
+            assertThat(tokenOf("default")).hasValue(Fixtures.Token.unsafeUnwrap());
         }
 
         @Test

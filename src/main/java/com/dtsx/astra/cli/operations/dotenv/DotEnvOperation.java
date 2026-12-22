@@ -4,6 +4,7 @@ import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.exceptions.internal.db.KeyspaceNotFoundException;
+import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.core.models.DbRef;
 import com.dtsx.astra.cli.core.models.KeyspaceRef;
 import com.dtsx.astra.cli.core.models.RegionRef;
@@ -43,6 +44,7 @@ public class DotEnvOperation implements Operation<DotEnvResult> {
 
     public record DotEnvRequest(
         Profile profile,
+        AstraToken token,
         @Nullable DbRef dbRef,
         Function<DbRef, Optional<KeyspaceRef>> mkKsRef,
         Function<DbRef, Optional<RegionRef>> region,
@@ -134,13 +136,13 @@ public class DotEnvOperation implements Operation<DotEnvResult> {
         bindings.forEach((key, env) -> resolved.put(key, switch (env) {
             case ASTRA_ORG_ID -> org().getId();
             case ASTRA_ORG_NAME -> org().getName();
-            case ASTRA_ORG_TOKEN -> request.profile.token().unsafeUnwrap();
+            case ASTRA_ORG_TOKEN -> request.token.unsafeUnwrap();
 
             case ASTRA_DB_ID -> db(dbRef).getId();
             case ASTRA_DB_NAME -> db(dbRef).getInfo().getName();
             case ASTRA_DB_REGION -> resolveRegion(request, dbRef).unwrap();
             case ASTRA_DB_KEYSPACE -> resolveKeyspace(request, dbRef);
-            case ASTRA_DB_TOKEN -> request.profile.token().unsafeUnwrap();
+            case ASTRA_DB_TOKEN -> request.token.unsafeUnwrap();
             case ASTRA_DB_ENVIRONMENT -> request.profile.env().name().toLowerCase();
 
             case ASTRA_DB_SECURE_BUNDLE_PATH -> Optional.ofNullable(scbPath).map(Path::toString).orElse(null);
@@ -219,7 +221,7 @@ public class DotEnvOperation implements Operation<DotEnvResult> {
 
     private Organization org() {
         if (cachedOrg == null) {
-            cachedOrg = orgGateway.find(request.profile.token(), request.profile.env());
+            cachedOrg = orgGateway.find(request.token, request.profile.env());
         }
         return cachedOrg;
     }

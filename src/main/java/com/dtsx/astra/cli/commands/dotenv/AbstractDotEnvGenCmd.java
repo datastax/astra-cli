@@ -96,6 +96,7 @@ public abstract class AbstractDotEnvGenCmd extends AbstractDbCmd<DotEnvResult> i
 
         return new DotEnvOperation(ctx, dbGateway, orgGateway, downloadsGateway, new DotEnvRequest(
             profile(),
+            astraToken(),
             $dbRef,
             mkKsRef,
             mkRegionRef,
