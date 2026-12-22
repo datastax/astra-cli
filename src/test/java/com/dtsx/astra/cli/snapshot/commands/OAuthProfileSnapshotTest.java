@@ -223,37 +223,37 @@ public class OAuthProfileSnapshotTest extends BaseCmdSnapshotTest {
     }
 
     @TestForDifferentOutputs
-    public void token_get_notes_short_lived_jwt_for_oauth_profile(OutputType outputType) {
+    public void token_get_prints_the_session_token_for_oauth_profile(OutputType outputType) {
         verifyRun("token get", outputType, o -> o.forceProfile(OAUTH_PROFILE));
     }
 
     @TestForDifferentOutputs
-    public void token_get_has_no_note_for_astracs_profile(OutputType outputType) {
+    public void token_get_prints_the_token_for_astracs_profile(OutputType outputType) {
         verifyRun("token get", outputType, o -> o);
     }
 
     @TestForDifferentOutputs
-    public void config_list_notes_oauth_profiles(OutputType outputType) {
+    public void config_list_shows_types_with_oauth_profiles(OutputType outputType) {
         verifyRun("config list", outputType, o -> o.useJimfs(), c -> writeRc(c, MIXED_RC));
     }
 
     @TestForDifferentOutputs
-    public void config_list_has_no_note_without_oauth_profiles(OutputType outputType) {
+    public void config_list_has_no_type_column_without_oauth_profiles(OutputType outputType) {
         verifyRun("config list", outputType, o -> o.useJimfs(), c -> writeRc(c, ASTRA_CS_ONLY_RC));
     }
 
     @TestForDifferentOutputs
-    public void config_get_token_key_notes_short_lived_jwt(OutputType outputType) {
+    public void config_get_token_key_of_oauth_profile(OutputType outputType) {
         verifyRun("config get work --key ASTRA_SESSION_TOKEN", outputType, o -> o.useJimfs(), c -> writeRc(c, MIXED_RC));
     }
 
     @TestForDifferentOutputs
-    public void config_get_profile_notes_short_lived_jwt(OutputType outputType) {
+    public void config_get_oauth_profile(OutputType outputType) {
         verifyRun("config get work", outputType, o -> o.useJimfs(), c -> writeRc(c, MIXED_RC));
     }
 
     @TestForDifferentOutputs
-    public void config_get_token_key_has_no_note_for_astracs_profile(OutputType outputType) {
+    public void config_get_token_key_of_astracs_profile(OutputType outputType) {
         verifyRun("config get prod --key ASTRA_DB_APPLICATION_TOKEN", outputType, o -> o.useJimfs(), c -> writeRc(c, MIXED_RC));
     }
 }
