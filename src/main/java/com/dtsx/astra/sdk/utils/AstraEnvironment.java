@@ -20,7 +20,7 @@ public final class AstraEnvironment {
         "https://api.astra.datastax.com/v2",
         ".apps.astra.datastax.com",
         ".api.streaming.datastax.com",
-        Optional.of("https://astra.datastax.com")
+        Optional.of("https://accounts.datastax.com")
     );
 
     public static final AstraEnvironment DEV = new AstraEnvironment(
@@ -29,7 +29,7 @@ public final class AstraEnvironment {
         "https://api.dev.cloud.datastax.com/v2",
         ".apps.astra-dev.datastax.com",
         ".api.dev.streaming.datastax.com",
-        Optional.empty() // not known yet; 'astra config login' needs --login-url
+        Optional.of("https://dev.accounts.datastax.com")
     );
 
     public static final AstraEnvironment TEST = new AstraEnvironment(
@@ -38,7 +38,7 @@ public final class AstraEnvironment {
         "https://api.test.cloud.datastax.com/v2",
         ".apps.astra-test.datastax.com",
         ".api.staging.streaming.datastax.com",
-        Optional.empty() // not known yet; 'astra config login' needs --login-url
+        Optional.of("https://test.accounts.datastax.com")
     );
 
     public static final String LOCAL_NAME = "LOCAL";
@@ -53,7 +53,7 @@ public final class AstraEnvironment {
     private final String appsSuffix;
     private final String streamingV3Suffix;
 
-    /** The host-only origin of the login server of this environment, if it is known. */
+    /** The host-only origin of the login server of this environment; it must equal the issuer in that server's metadata. Empty for local. */
     private final Optional<String> loginUrl;
 
     public boolean isLocal() {
