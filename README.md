@@ -126,13 +126,13 @@ Each profile holds one kind of credential:
 ### Logging in with the browser
 
 ```bash
-astra config login [--name <profile>] [-d/--default] [--database <endpoint>] [--scope "<scopes>"]
+astra config login [--name <profile>] [-d/--default] [--db-endpoint <endpoint>[,<endpoint>...]] [--scope "<scopes>"]
 ```
 
 - When no profile named `default` exists yet, `astra config login` saves to `default`. When a `default` profile already exists, `--name <profile>` is required.
 - Pass `-d` / `--default` to set the created profile as the default profile.
 - The organization and role are chosen in the browser. There is no role flag.
-- `--database <endpoint>` sends the database URL as the RFC 8707 `resource`. `--scope` sends a space-delimited scope. These are requests: your choices in the browser decide what the token is granted.
+- `--db-endpoint <endpoint>` sends the database URL as the RFC 8707 `resource`; pass a comma-separated list (or repeat the flag) to request several databases, which must all be in the same Astra environment. `--scope` sends a space-delimited scope. These are requests: your choices in the browser decide what the token is granted.
 - The login server is found from the host of the login URL (`ASTRA_LOGIN_URL`, or the production login by default). The CLI reads that host's metadata from `/.well-known/oauth-authorization-server` (falling back to `/.well-known/openid-configuration`) and refuses metadata whose `issuer` is not exactly that host.
 - The authorize, token and revocation endpoints come from the metadata. They must use `https` and be on the same host as the login URL.
 - The access token, its refresh token and its expiry are stored in the profile in your `.astrarc`.

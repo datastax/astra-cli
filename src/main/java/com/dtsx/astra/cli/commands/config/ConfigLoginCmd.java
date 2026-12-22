@@ -47,7 +47,11 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
 )
 @Example(
     comment = "Log in and request a specific database",
-    command = "${cli.name} config login --database https://<db-id>-<region>.apps.astra.datastax.com"
+    command = "${cli.name} config login --db-endpoint https://<db-id>-<region>.apps.astra.datastax.com"
+)
+@Example(
+    comment = "Log in and request multiple databases",
+    command = "${cli.name} config login --db-endpoint https://<db-id>-<region>.apps.astra.datastax.com,https://<db-id>-<region>.apps.astra.datastax.com"
 )
 public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
     @Option(
@@ -64,15 +68,16 @@ public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
     public boolean $setDefault = false;
 
     @Option(
-        names = { "--database" },
-        description = "Database endpoint (e.g. https://<db-id>-<region>.apps.astra.datastax.com) to request. Sent as the 'resource' on the login request; your choices in the browser decide what the token is granted.",
-        paramLabel = "ENDPOINT"
+        names = { "--db-endpoint" },
+        description = "Comma-separated database endpoints (e.g. https://<db-id>-<region>.apps.astra.datastax.com) to request, all in the same Astra environment. Each is sent as a 'resource' on the login request; your choices in the browser decide what the token is granted.",
+        paramLabel = "ENDPOINT",
+        split = ","
     )
-    public Optional<String> $database = Optional.empty();
+    public List<String> $dbEndpoints = List.of();
 
     @Option(
         names = { "--resource" },
-        description = "RFC 8707 resource indicator sent in the authorize and token requests. Overrides --database. No resource is sent when neither is given.",
+        description = "RFC 8707 resource indicator sent in the authorize and token requests. Overrides --db-endpoint. No resource is sent when neither is given.",
         paramLabel = "URL",
         hidden = true
     )
@@ -104,7 +109,7 @@ public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
 
     @Override
     protected Operation<LoginResult> mkOperation() {
-        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, $setDefault, $resource, $database, $scope), ShellUtils::openURL);
+        return new LoginOperation(ctx, new LoginRequest($loginUrl, $name, $setDefault, $resource, $dbEndpoints, $scope), ShellUtils::openURL);
     }
 
     private OutputHuman handleSuccess(LoginOperation.LoginSuccess s) {
@@ -143,7 +148,7 @@ public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
     }
 
     private OutputHuman handleCancelled() {
-        throw new AstraCliException(EXECUTION_CANCELLED, "@|bold,yellow Login timed out or was cancelled.|@ No profile was saved.");
+        throw new AstraCliException(EXECUTION_CANCELLED, "@|bold,yellow Login timed out or was cancelled.|@ No profile was saved. If your browser showed an error page instead of returning here, the login server rejected the request; re-run with --verbose for details.");
     }
 
     private OutputHuman handleError(LoginOperation.LoginError e) {

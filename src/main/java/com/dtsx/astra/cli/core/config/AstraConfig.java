@@ -427,18 +427,14 @@ public class AstraConfig {
         }
 
         /**
-         * Creates a profile holding the access token of a browser login, plus its refresh token and expiry when the server issued them.
+         * Creates a profile holding the access token of a browser login, plus its refresh token and expiry.
          */
-        public void createWebProfile(ProfileName name, AstraToken accessToken, @Nullable String refreshToken, @Nullable Instant expiresAt, AstraEnvironment env) {
+        public void createWebProfile(ProfileName name, AstraToken accessToken, String refreshToken, Instant expiresAt, AstraEnvironment env) {
             iniTransforms.add(ini -> {
                 ini.addSection(name.unwrap(), new TreeMap<>() {{
                     put(SESSION_TOKEN_KEY, accessToken.unsafeUnwrap());
-                    if (refreshToken != null && !refreshToken.isBlank()) {
-                        put(REFRESH_TOKEN_KEY, refreshToken);
-                    }
-                    if (expiresAt != null) {
-                        put(TOKEN_EXPIRES_AT_KEY, String.valueOf(expiresAt.getEpochSecond()));
-                    }
+                    put(REFRESH_TOKEN_KEY, refreshToken);
+                    put(TOKEN_EXPIRES_AT_KEY, String.valueOf(expiresAt.getEpochSecond()));
                     if (env != PROD) {
                         put(ENV_KEY, env.name());
                     }
