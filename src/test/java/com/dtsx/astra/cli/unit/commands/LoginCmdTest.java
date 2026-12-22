@@ -650,29 +650,16 @@ public class LoginCmdTest {
 
         @Test
         @SneakyThrows
-        void environment_without_a_known_login_server_needs_a_login_url() {
+        void the_local_environment_has_no_login_server_and_needs_a_login_url() {
             val future = startOperation(new LoginRequest(
                 Optional.empty(), Optional.of(ProfileName.mkUnsafe("nologinurl-profile")), false,
-                Optional.empty(), List.of(), Optional.empty(), Optional.of(AstraEnvironment.DEV)
+                Optional.empty(), List.of(), Optional.empty(), Optional.of(AstraEnvironment.local("http://127.0.0.1:1"))
             ));
 
             assertThat(future.get(10, TimeUnit.SECONDS))
                 .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
-                .satisfies(e -> assertThat(e.message()).contains("DEV").contains("--login-url"));
+                .satisfies(e -> assertThat(e.message()).contains("LOCAL").contains("--login-url"));
             assertThat(ctx.rawOutput().stream().map(TestCliContext.OutputLine::unwrap)).noneMatch(l -> l.contains("authorize"));
-        }
-
-        @Test
-        @SneakyThrows
-        void environment_inferred_from_the_database_endpoint_also_needs_a_login_url() {
-            val future = startOperation(new LoginRequest(
-                Optional.empty(), Optional.of(ProfileName.mkUnsafe("inferred-profile")), false,
-                Optional.empty(), List.of("https://1e609420-3120-499d-bc90-60af90190ef5-us-east-2.apps.astra-test.datastax.com"), Optional.empty(), Optional.empty()
-            ));
-
-            assertThat(future.get(10, TimeUnit.SECONDS))
-                .asInstanceOf(InstanceOfAssertFactories.type(LoginError.class))
-                .satisfies(e -> assertThat(e.message()).contains("TEST").contains("--login-url"));
         }
 
         @Test
