@@ -1,17 +1,18 @@
 package com.dtsx.astra.cli.unit.core.config;
 
+import com.dtsx.astra.cli.core.models.RefreshToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.config.WebLoginRefresher;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
-import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.cli.unit.utils.JwtUtilsTest;
-import com.dtsx.astra.cli.utils.WebLoginClient.AccessToken;
-import com.dtsx.astra.cli.utils.WebLoginClient.InvalidGrantException;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway.AccessToken;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway.InvalidGrantException;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.SneakyThrows;
 import lombok.val;
@@ -41,11 +42,19 @@ public class WebLoginRefresherTest {
     @UseTestCtx(fs = "jimfs")
     private TestCliContext ctx;
 
+    private static AccessToken renewal(String jwt, Number expiresIn, String refreshToken) {
+        return new AccessToken(
+            SessionToken.mkUnsafe(jwt),
+            expiresIn == null ? null : expiresIn.longValue(),
+            refreshToken == null ? null : RefreshToken.mkUnsafe(refreshToken)
+        );
+    }
+
     private static final String TOKEN_ENDPOINT = "https://auth.example/session-service/v2/oauth/token";
 
     private final List<String> refreshCalls = new ArrayList<>();
     private final List<String> refreshEndpoints = new ArrayList<>();
-    private Function<String, AccessToken> server = (_) -> new AccessToken(NEW_JWT, 900L, "new-refresh");
+    private Function<String, AccessToken> server = (_) -> renewal(NEW_JWT, 900L, "new-refresh");
 
     private AstraConfig configWithLoginExpiringAt(Instant expiresAt) {
         val config = configWithoutGrantExpiringAt(expiresAt);
@@ -58,12 +67,13 @@ public class WebLoginRefresherTest {
 
     private AstraConfig configWithoutGrantExpiringAt(Instant expiresAt) {
         val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
-        config.modify((c) -> c.createWebProfile(WEB, AstraToken.mkUnsafe(OLD_JWT), "old-refresh", expiresAt, AstraEnvironment.PROD));
+        config.modify((c) -> c.createWebProfile(WEB, SessionToken.mkUnsafe(OLD_JWT), RefreshToken.mkUnsafe("old-refresh"), expiresAt, AstraEnvironment.PROD));
         return config;
     }
 
     private WebLoginRefresher refresher() {
-        return new WebLoginRefresher(ctx.get(), (tokenEndpoint, refreshToken) -> {
+        return new WebLoginRefresher(ctx.get(), (tokenEndpoint, sent) -> {
+            val refreshToken = sent.unsafeUnwrap();
             refreshEndpoints.add(tokenEndpoint);
             refreshCalls.add(refreshToken);
             return server.apply(refreshToken);
@@ -106,7 +116,7 @@ public class WebLoginRefresherTest {
 
     @Test
     void the_old_refresh_token_is_kept_when_the_server_does_not_rotate_it() {
-        server = (_) -> new AccessToken(NEW_JWT, 900L, null);
+        server = (_) -> renewal(NEW_JWT, 900L, null);
         val config = configWithLoginExpiringAt(NOW.minusSeconds(5));
 
         refresher().refreshIfNeeded(config, WEB);
@@ -153,7 +163,7 @@ public class WebLoginRefresherTest {
 
     @Test
     void a_renewal_without_expires_in_is_retried_later_and_not_on_every_command() {
-        server = (_) -> new AccessToken(NEW_JWT, null, "new-refresh");
+        server = (_) -> renewal(NEW_JWT, null, "new-refresh");
         val config = configWithLoginExpiringAt(NOW.plusSeconds(30));
 
         refresher().refreshIfNeeded(config, WEB);
@@ -166,7 +176,7 @@ public class WebLoginRefresherTest {
     @Test
     void a_renewed_expiry_never_outlasts_the_exp_of_the_new_token() {
         val jwt = JwtUtilsTest.jwtWithPayload("{\"exp\":" + NOW.plusSeconds(300).getEpochSecond() + "}");
-        server = (_) -> new AccessToken(jwt, null, "new-refresh");
+        server = (_) -> renewal(jwt, null, "new-refresh");
         val config = configWithLoginExpiringAt(NOW.plusSeconds(30));
 
         refresher().refreshIfNeeded(config, WEB);
@@ -177,7 +187,7 @@ public class WebLoginRefresherTest {
     @Test
     void a_renewed_expiry_from_expires_in_is_also_capped_at_the_exp_of_the_new_token() {
         val jwt = JwtUtilsTest.jwtWithPayload("{\"exp\":" + NOW.plusSeconds(300).getEpochSecond() + "}");
-        server = (_) -> new AccessToken(jwt, 900L, "new-refresh");
+        server = (_) -> renewal(jwt, 900L, "new-refresh");
         val config = configWithLoginExpiringAt(NOW.plusSeconds(30));
 
         refresher().refreshIfNeeded(config, WEB);
@@ -284,7 +294,7 @@ public class WebLoginRefresherTest {
         val config = configWithLoginExpiringAt(NOW.plusSeconds(30));
         server = (_) -> {
             deleteConfigFile(config);
-            return new AccessToken(NEW_JWT, 900L, "new-refresh");
+            return renewal(NEW_JWT, 900L, "new-refresh");
         };
 
         assertThatThrownBy(() -> refresher().refreshIfNeeded(config, WEB))
@@ -296,7 +306,7 @@ public class WebLoginRefresherTest {
     void a_refused_token_is_renewed_even_though_it_is_not_close_to_expiring() {
         val config = configWithLoginExpiringAt(NOW.plusSeconds(600));
 
-        refresher().refreshNow(config, WEB, AstraToken.mkUnsafe(OLD_JWT));
+        refresher().refreshNow(config, WEB, SessionToken.mkUnsafe(OLD_JWT));
 
         assertThat(refreshCalls).containsExactly("old-refresh");
         assertThat(config.lookupSection("web").flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY))).hasValue(NEW_JWT);
@@ -308,8 +318,8 @@ public class WebLoginRefresherTest {
         val stale = configWithLoginExpiringAt(NOW.plusSeconds(600));
         val other = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
 
-        refresher().refreshNow(other, WEB, AstraToken.mkUnsafe(OLD_JWT));
-        refresher().refreshNow(stale, WEB, AstraToken.mkUnsafe(OLD_JWT));
+        refresher().refreshNow(other, WEB, SessionToken.mkUnsafe(OLD_JWT));
+        refresher().refreshNow(stale, WEB, SessionToken.mkUnsafe(OLD_JWT));
 
         assertThat(refreshCalls).hasSize(1);
         assertThat(stale.profiles()).singleElement().satisfies(p -> assertThat(p.token().unsafeUnwrap()).isEqualTo(NEW_JWT));
@@ -330,7 +340,7 @@ public class WebLoginRefresherTest {
         server = (_) -> { throw new InvalidGrantException("revoked"); };
         val config = configWithLoginExpiringAt(NOW.plusSeconds(600));
 
-        assertThatThrownBy(() -> refresher().refreshNow(config, WEB, AstraToken.mkUnsafe(OLD_JWT)))
+        assertThatThrownBy(() -> refresher().refreshNow(config, WEB, SessionToken.mkUnsafe(OLD_JWT)))
             .isInstanceOf(AstraCliException.class)
             .hasMessageContaining("has expired");
     }

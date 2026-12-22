@@ -2,7 +2,7 @@ package com.dtsx.astra.cli.gateways;
 
 import com.dtsx.astra.cli.core.completions.CompletionsCache;
 import com.dtsx.astra.cli.core.config.SessionTokenSource;
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
 import com.dtsx.astra.cli.gateways.db.DbGateway;
 import com.dtsx.astra.cli.gateways.db.cdc.CdcGateway;
 import com.dtsx.astra.cli.gateways.db.collection.CollectionGateway;
@@ -18,36 +18,37 @@ import com.dtsx.astra.cli.gateways.streaming.StreamingGateway;
 import com.dtsx.astra.cli.gateways.token.TokenGateway;
 import com.dtsx.astra.cli.gateways.upgrade.UpgradeGateway;
 import com.dtsx.astra.cli.gateways.user.UserGateway;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 
 public interface GatewayProvider {
-    DbGateway mkDbGateway(AstraToken token, AstraEnvironment env, CompletionsCache dbCompletionsCache);
+    DbGateway mkDbGateway(AuthToken token, AstraEnvironment env, CompletionsCache dbCompletionsCache);
 
-    PcuGateway mkPcuGateway(AstraToken token, AstraEnvironment env, CompletionsCache pcuCompletionsCache);
+    PcuGateway mkPcuGateway(AuthToken token, AstraEnvironment env, CompletionsCache pcuCompletionsCache);
 
-    PcuAssociationsGateway mkPcuAssociationsGateway(AstraToken token, AstraEnvironment env);
+    PcuAssociationsGateway mkPcuAssociationsGateway(AuthToken token, AstraEnvironment env);
 
     OrgGateway mkOrgGateway();
     
-    CollectionGateway mkCollectionGateway(AstraToken token, AstraEnvironment env);
+    CollectionGateway mkCollectionGateway(AuthToken token, AstraEnvironment env);
     
-    KeyspaceGateway mkKeyspaceGateway(AstraToken token, AstraEnvironment env);
+    KeyspaceGateway mkKeyspaceGateway(AuthToken token, AstraEnvironment env);
     
-    CdcGateway mkCdcGateway(AstraToken token, AstraEnvironment env);
+    CdcGateway mkCdcGateway(AuthToken token, AstraEnvironment env);
     
-    RegionGateway mkRegionGateway(AstraToken token, AstraEnvironment env);
+    RegionGateway mkRegionGateway(AuthToken token, AstraEnvironment env);
     
     DownloadsGateway mkDownloadsGateway();
     
-    StreamingGateway mkStreamingGateway(AstraToken token, AstraEnvironment env, CompletionsCache tenantCompletionsCache);
+    StreamingGateway mkStreamingGateway(AuthToken token, AstraEnvironment env, CompletionsCache tenantCompletionsCache);
     
-    RoleGateway mkRoleGateway(AstraToken token, AstraEnvironment env, CompletionsCache roleCompletionsCache);
+    RoleGateway mkRoleGateway(AuthToken token, AstraEnvironment env, CompletionsCache roleCompletionsCache);
     
-    TableGateway mkTableGateway(AstraToken token, AstraEnvironment env);
+    TableGateway mkTableGateway(AuthToken token, AstraEnvironment env);
     
-    TokenGateway mkTokenGateway(AstraToken token, AstraEnvironment env);
+    TokenGateway mkTokenGateway(AuthToken token, AstraEnvironment env);
 
-    UserGateway mkUserGateway(AstraToken token, AstraEnvironment env, CompletionsCache userCompletionsCache);
+    UserGateway mkUserGateway(AuthToken token, AstraEnvironment env, CompletionsCache userCompletionsCache);
 
     UpgradeGateway mkUpgradeGateway();
 
@@ -56,4 +57,6 @@ public interface GatewayProvider {
      * Applies to gateways made with the token {@code login} was created for; any other token stays fixed.
      */
     default void useSessionLogin(SessionTokenSource login) {}
+
+    WebLoginGateway mkWebLoginGateway();
 }

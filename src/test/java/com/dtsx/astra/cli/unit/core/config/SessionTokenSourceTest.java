@@ -1,18 +1,19 @@
 package com.dtsx.astra.cli.unit.core.config;
 
+import com.dtsx.astra.cli.core.models.RefreshToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.config.SessionTokenSource;
 import com.dtsx.astra.cli.core.config.TokenSource;
 import com.dtsx.astra.cli.core.config.WebLoginRefresher;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
-import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.gateways.GatewayProviderImpl;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
 import com.dtsx.astra.cli.testlib.extensions.context.UseTestCtx;
 import com.dtsx.astra.cli.unit.utils.JwtUtilsTest;
-import com.dtsx.astra.cli.utils.WebLoginClient.AccessToken;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway.AccessToken;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.val;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +44,14 @@ public class SessionTokenSourceTest {
     @UseTestCtx(fs = "jimfs")
     private TestCliContext ctx;
 
+    private static AccessToken renewal(String jwt, Number expiresIn, String refreshToken) {
+        return new AccessToken(
+            SessionToken.mkUnsafe(jwt),
+            expiresIn == null ? null : expiresIn.longValue(),
+            refreshToken == null ? null : RefreshToken.mkUnsafe(refreshToken)
+        );
+    }
+
     private Instant now = START;
     private final List<String> refreshCalls = new ArrayList<>();
     private Function<String, AccessToken> server;
@@ -59,12 +68,12 @@ public class SessionTokenSourceTest {
 
     @BeforeEach
     void setUp() {
-        server = (_) -> new AccessToken(NEW_JWT, 3600L, "new-refresh");
+        server = (_) -> renewal(NEW_JWT, 3600L, "new-refresh");
     }
 
     private AstraConfig config() {
         val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
-        config.modify((c) -> c.createWebProfile(WEB, AstraToken.mkUnsafe(OLD_JWT), "old-refresh", START.plusSeconds(300), AstraEnvironment.PROD));
+        config.modify((c) -> c.createWebProfile(WEB, SessionToken.mkUnsafe(OLD_JWT), RefreshToken.mkUnsafe("old-refresh"), START.plusSeconds(300), AstraEnvironment.PROD));
         config.modify((c) -> c.setLoginGrant(WEB, new AstraConfig.LoginGrant(
             Optional.empty(), List.of(), Optional.empty(), List.of(),
             "https://auth.example/session-service/v2/oauth/authorize", TOKEN_ENDPOINT, Optional.empty()
@@ -73,12 +82,13 @@ public class SessionTokenSourceTest {
     }
 
     private SessionTokenSource source(AstraConfig config) {
-        val refresher = new WebLoginRefresher(ctx.get(), (_, refreshToken) -> {
+        val refresher = new WebLoginRefresher(ctx.get(), (_, sent) -> {
+            val refreshToken = sent.unsafeUnwrap();
             refreshCalls.add(refreshToken);
             return server.apply(refreshToken);
         }, clock);
 
-        return new SessionTokenSource(refresher, config, WEB, AstraToken.mkUnsafe(OLD_JWT), clock);
+        return new SessionTokenSource(refresher, config, WEB, SessionToken.mkUnsafe(OLD_JWT), clock);
     }
 
     @Test
@@ -121,7 +131,7 @@ public class SessionTokenSourceTest {
         val other = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
 
         now = START.plusSeconds(250);
-        new WebLoginRefresher(ctx.get(), (_, _) -> new AccessToken(NEW_JWT, 3600L, "new-refresh"), clock).refreshIfNeeded(other, WEB);
+        new WebLoginRefresher(ctx.get(), (_, _) -> renewal(NEW_JWT, 3600L, "new-refresh"), clock).refreshIfNeeded(other, WEB);
 
         assertThat(source.get().unsafeUnwrap()).isEqualTo(NEW_JWT);
         assertThat(refreshCalls).isEmpty();
@@ -170,7 +180,7 @@ public class SessionTokenSourceTest {
         val source = source(config);
         val other = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
 
-        other.modify((c) -> c.rotateWebTokens("old-refresh", AstraToken.mkUnsafe(NEWEST_JWT), "newer-refresh", START.plusSeconds(7200)));
+        other.modify((c) -> c.rotateWebTokens(RefreshToken.mkUnsafe("old-refresh"), SessionToken.mkUnsafe(NEWEST_JWT), RefreshToken.mkUnsafe("newer-refresh"), START.plusSeconds(7200)));
 
         assertThat(source.renew()).isTrue();
         assertThat(source.get().unsafeUnwrap()).isEqualTo(NEWEST_JWT);
@@ -201,11 +211,11 @@ public class SessionTokenSourceTest {
         val provider = new GatewayProviderImpl(ctx::get);
         val login = source(config());
 
-        assertThat(provider.tokenSource(AstraToken.mkUnsafe(OLD_JWT)).renew()).isFalse(); // no login registered yet
+        assertThat(provider.tokenSource(SessionToken.mkUnsafe(OLD_JWT)).renew()).isFalse(); // no login registered yet
 
         provider.useSessionLogin(login);
 
-        assertThat(provider.tokenSource(AstraToken.mkUnsafe(OLD_JWT))).isSameAs(login);
+        assertThat(provider.tokenSource(SessionToken.mkUnsafe(OLD_JWT))).isSameAs(login);
         assertThat(provider.tokenSource(Fixtures.Token).get()).isSameAs(Fixtures.Token); // a --token or AstraCS profile
         assertThat(provider.tokenSource(Fixtures.Token).renew()).isFalse();
         assertThat(refreshCalls).isEmpty();

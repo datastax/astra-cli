@@ -83,7 +83,7 @@ public class DbRef implements Highlightable {
     }
 
     // astra-sdk-java's builtin one has issues if the url has paths at the end
-    private static AstraApiEndpoint parseEndpoint(String endpointUrl) {
+    public static AstraApiEndpoint parseEndpoint(String endpointUrl) {
         var tmpUrl = endpointUrl.replace("https://", "");
         AstraEnvironment env = null;
 

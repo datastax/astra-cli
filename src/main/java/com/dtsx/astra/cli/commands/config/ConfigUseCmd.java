@@ -65,7 +65,7 @@ public class ConfigUseCmd extends AbstractConfigCmd<ConfigUseResult> {
             return response;
         }
 
-        val note = "The login for profile '" + profileName + "' has expired. It is renewed on the next command that needs it; if that fails, run astra config login --name " + profileName + ".";
+        val note = "The login for profile '" + profileName + "' has expired. It is renewed on the next command that needs it; if that fails, run astra config login " + profileName + ".";
 
         return OutputAll.instance(() -> OutputHuman.response(message + NL + note), () -> response, () -> response);
     }

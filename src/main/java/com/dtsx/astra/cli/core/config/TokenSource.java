@@ -1,6 +1,6 @@
 package com.dtsx.astra.cli.core.config;
 
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
 
 import java.util.function.Supplier;
 
@@ -8,17 +8,17 @@ import java.util.function.Supplier;
  * The token a gateway sends with each request. It is a fixed token, except for a browser login ({@link SessionTokenSource}),
  * which can be renewed while a command is still running.
  */
-public interface TokenSource extends Supplier<AstraToken> {
+public interface TokenSource extends Supplier<AuthToken> {
     /**
      * Called when the server refused the token that {@link #get()} returned. Returns true if that replaced it with a new token,
      * so asking again is worthwhile.
      */
     boolean renew();
 
-    static TokenSource constant(AstraToken token) {
+    static TokenSource constant(AuthToken token) {
         return new TokenSource() {
             @Override
-            public AstraToken get() {
+            public AuthToken get() {
                 return token;
             }
 

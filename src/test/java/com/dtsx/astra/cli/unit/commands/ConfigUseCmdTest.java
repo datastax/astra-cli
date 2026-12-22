@@ -1,5 +1,7 @@
 package com.dtsx.astra.cli.unit.commands;
 
+import com.dtsx.astra.cli.core.models.RefreshToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.commands.config.ConfigUseCmd;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
@@ -33,7 +35,7 @@ public class ConfigUseCmdTest {
 
     private void webLogin(String jwt) {
         AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(c -> {
-            c.createWebProfile(WEB, AstraToken.mkUnsafe(jwt), "refresh", Instant.ofEpochSecond(2_000_000_000L), AstraEnvironment.PROD);
+            c.createWebProfile(WEB, SessionToken.mkUnsafe(jwt), RefreshToken.mkUnsafe("refresh"), Instant.ofEpochSecond(2_000_000_000L), AstraEnvironment.PROD);
         });
     }
 
@@ -50,7 +52,7 @@ public class ConfigUseCmdTest {
         val text = render();
 
         assertThat(text).contains("Default profile set to");
-        assertThat(text).contains("The login for profile 'web' has expired. It is renewed on the next command that needs it; if that fails, run astra config login --name web.");
+        assertThat(text).contains("The login for profile 'web' has expired. It is renewed on the next command that needs it; if that fails, run astra config login web.");
         assertThat(text.indexOf("Default profile set to")).isLessThan(text.indexOf("has expired"));
     }
 

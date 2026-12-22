@@ -121,19 +121,19 @@ Each profile holds one kind of credential:
 - a browser-login session token (`ASTRA_SESSION_TOKEN`), a short-lived JWT written by `astra config login`;
 - an AstraCS token (`ASTRA_DB_APPLICATION_TOKEN`), written by `astra setup` or `astra config create --token`. AstraCS tokens are still supported and behave as before, and the CLI does not check them for login expiry.
 
-`astra config login` will not overwrite a profile that holds an AstraCS token; pick another profile with `--name <name>` instead.
+`astra config login` will not overwrite a profile that holds an AstraCS token; pick another profile name instead (`astra config login <name>`).
 
 ### Logging in with the browser
 
 ```bash
-astra config login [--name <profile>] [-d/--default] [--db-endpoint <endpoint>[,<endpoint>...]] [--scope "<scopes>"]
+astra config login [<profile>] [-d/--default] [--env prod|dev|test] [--db-endpoint <endpoint>[,<endpoint>...]] [--scope "<scopes>"]
 ```
 
-- When no profile named `default` exists yet, `astra config login` saves to `default`. When a `default` profile already exists, `--name <profile>` is required.
+- When no profile named `default` exists yet, `astra config login` saves to `default`. When a `default` profile already exists, the `<profile>` name is required.
 - Pass `-d` / `--default` to set the created profile as the default profile.
 - The organization and role are chosen in the browser. There is no role flag.
-- `--db-endpoint <endpoint>` sends the database URL as the RFC 8707 `resource`; pass a comma-separated list (or repeat the flag) to request several databases, which must all be in the same Astra environment. `--scope` sends a space-delimited scope. These are requests: your choices in the browser decide what the token is granted.
-- The login server is found from the host of the login URL (`ASTRA_LOGIN_URL`, or the production login by default). The CLI reads that host's metadata from `/.well-known/oauth-authorization-server` (falling back to `/.well-known/openid-configuration`) and refuses metadata whose `issuer` is not exactly that host.
+- `--db-endpoint <endpoint>` requests access to those databases: each endpoint is sent as an RFC 8707 `resource`. Pass a comma-separated list (or repeat the flag) to request several databases, which must all be in the same Astra environment. `--scope` requests a space-delimited scope. The consent screen can preselect or narrow what you asked for; if the granted scope differs from the requested one, the CLI tells you.
+- The login server is chosen by the Astra environment: `--env` if given, else the environment of the `--db-endpoint` URLs, else production. Only the production login server is built in; for other environments pass the (hidden) `--login-url <url>` flag. The CLI reads that host's metadata from `/.well-known/oauth-authorization-server` (falling back to `/.well-known/openid-configuration`) and refuses metadata whose `issuer` is not exactly that host.
 - The authorize, token and revocation endpoints come from the metadata. They must use `https` and be on the same host as the login URL.
 - The access token, its refresh token and its expiry are stored in the profile in your `.astrarc`.
 - Logging in again under a profile that already holds a browser login saves the new login first, then revokes the old one at the revocation endpoint stored with it (and not the new login's), like `astra config logout` does. If that revoke fails, the new login is still saved and nothing is printed; the old login then stays valid until it expires.

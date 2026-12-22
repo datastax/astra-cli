@@ -1,5 +1,10 @@
 package com.dtsx.astra.cli.unit.commands;
 
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGatewayImpl;
+import com.dtsx.astra.cli.testlib.doubles.GatewayProviderMock;
+import com.dtsx.astra.cli.core.models.RefreshToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.commands.config.ConfigLogoutCmd;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
@@ -7,7 +12,6 @@ import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.output.ExitCode;
 import com.dtsx.astra.cli.core.output.Hint;
-import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.core.properties.CliPropertiesImpl;
 import com.dtsx.astra.cli.operations.LogoutOperation.LogoutResult;
 import com.dtsx.astra.cli.operations.LogoutOperation.NotABrowserLogin;
@@ -86,7 +90,7 @@ public class ConfigLogoutCmdTest {
     }
 
     private void webLogin(AstraConfig config, String name) {
-        config.modify(c -> c.createWebProfile(ProfileName.mkUnsafe(name), AstraToken.mkUnsafe(JWT), name + "-refresh", Instant.ofEpochSecond(2_000_000_000L), AstraEnvironment.PROD));
+        config.modify(c -> c.createWebProfile(ProfileName.mkUnsafe(name), SessionToken.mkUnsafe(JWT), RefreshToken.mkUnsafe(name + "-refresh"), Instant.ofEpochSecond(2_000_000_000L), AstraEnvironment.PROD));
     }
 
     private String render(ConfigLogoutCmd cmd, LoggedOut result) {
@@ -284,6 +288,14 @@ public class ConfigLogoutCmdTest {
 
     /** Starts a server whose revoke endpoint answers with the given status; returns the request bodies it receives. */
     private List<String> startServer(int status) throws IOException {
+        // these tests talk to a real server, so they need the real gateway rather than a mock
+        ctx.modify(c -> c.withGateways(new GatewayProviderMock() {
+            @Override
+            public WebLoginGateway mkWebLoginGateway() {
+                return new WebLoginGatewayImpl(ctx.get());
+            }
+        }));
+
         val bodies = new ArrayList<String>();
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v2/oauth/revoke", exchange -> {

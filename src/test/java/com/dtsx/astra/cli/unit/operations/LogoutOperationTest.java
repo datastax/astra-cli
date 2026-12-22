@@ -1,9 +1,10 @@
 package com.dtsx.astra.cli.unit.operations;
 
+import com.dtsx.astra.cli.core.models.RefreshToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
-import com.dtsx.astra.cli.core.models.AstraToken;
 import com.dtsx.astra.cli.operations.LogoutOperation;
 import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
 import com.dtsx.astra.cli.operations.LogoutOperation.LoggedOut;
@@ -67,7 +68,7 @@ public class LogoutOperationTest {
     }
 
     private void webLoginWithoutGrant(AstraConfig config, String name, String refresh, AstraEnvironment env) {
-        config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe(name), AstraToken.mkUnsafe(JWT), refresh, EXPIRES_AT, env));
+        config.modify((c) -> c.createWebProfile(ProfileName.mkUnsafe(name), SessionToken.mkUnsafe(JWT), RefreshToken.mkUnsafe(refresh), EXPIRES_AT, env));
     }
 
     /** A browser login with a stored grant but only the given token keys, as a hand-edited config file could hold; login itself always stores a refresh token and an expiry. */
@@ -192,7 +193,7 @@ public class LogoutOperationTest {
         webLogin(config, "web", "the-refresh", AstraEnvironment.PROD);
         
         config.modify(c -> {
-            c.createWebProfile(ProfileName.mkUnsafe("mixed"), AstraToken.mkUnsafe(JWT), "the-refresh", EXPIRES_AT, AstraEnvironment.PROD);
+            c.createWebProfile(ProfileName.mkUnsafe("mixed"), SessionToken.mkUnsafe(JWT), RefreshToken.mkUnsafe("the-refresh"), EXPIRES_AT, AstraEnvironment.PROD);
             c.setProfileKey(ProfileName.mkUnsafe("mixed"), AstraConfig.TOKEN_KEY, Fixtures.Token.unsafeUnwrap());
         });
 
@@ -207,7 +208,7 @@ public class LogoutOperationTest {
     void mixed_profile_itself_cannot_be_logged_out() {
         val config = config();
         config.modify(c -> {
-            c.createWebProfile(ProfileName.mkUnsafe("mixed"), AstraToken.mkUnsafe(JWT), "the-refresh", EXPIRES_AT, AstraEnvironment.PROD);
+            c.createWebProfile(ProfileName.mkUnsafe("mixed"), SessionToken.mkUnsafe(JWT), RefreshToken.mkUnsafe("the-refresh"), EXPIRES_AT, AstraEnvironment.PROD);
             c.setProfileKey(ProfileName.mkUnsafe("mixed"), AstraConfig.TOKEN_KEY, Fixtures.Token.unsafeUnwrap());
         });
 

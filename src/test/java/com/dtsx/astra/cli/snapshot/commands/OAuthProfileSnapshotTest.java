@@ -4,7 +4,7 @@ import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.datatypes.Either;
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.core.output.formats.OutputType;
 import com.dtsx.astra.cli.gateways.db.DbGateway;
 import com.dtsx.astra.cli.gateways.downloads.DownloadsGateway;
@@ -35,9 +35,8 @@ public class OAuthProfileSnapshotTest extends BaseCmdSnapshotTest {
 
     private static final Profile OAUTH_PROFILE = new Profile(
         Optional.of(ProfileName.mkUnsafe("work")),
-        AstraToken.mkUnsafe(JWT),
-        AstraEnvironment.DEV,
-        Profile.TokenKind.SESSION
+        SessionToken.mkUnsafe(JWT),
+        AstraEnvironment.DEV
     );
 
     private static final String OAUTH_ONLY_RC = """

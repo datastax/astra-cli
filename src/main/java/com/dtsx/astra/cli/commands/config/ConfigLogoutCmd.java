@@ -11,7 +11,6 @@ import com.dtsx.astra.cli.core.properties.CliProperties.ConstEnvVars;
 import com.dtsx.astra.cli.operations.LogoutOperation;
 import com.dtsx.astra.cli.operations.LogoutOperation.*;
 import com.dtsx.astra.cli.operations.Operation;
-import com.dtsx.astra.cli.utils.WebLoginClient;
 import lombok.val;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
@@ -96,7 +95,7 @@ public class ConfigLogoutCmd extends AbstractConfigCmd<LogoutResult> {
             config(false),
             resolveProfileName(),
             (grant, token) -> {
-                new WebLoginClient(ctx, grant.tokenEndpoint(), grant.revokeEndpoint().orElse(null)).revoke(token, CLIENT_ID);
+                ctx.gateways().mkWebLoginGateway().revoke(grant.revokeEndpoint().orElse(null), token, CLIENT_ID);
                 ctx.log().debug("Logout: the server revoked the login");
             }
         );
