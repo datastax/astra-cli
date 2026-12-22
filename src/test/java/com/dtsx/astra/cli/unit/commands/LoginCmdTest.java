@@ -1882,6 +1882,50 @@ public class LoginCmdTest {
             }
         }
 
+        /** Logs in without a profile name against a token response that names the org. */
+        @SneakyThrows
+        private LoginSuccess loginToOrg(String orgName) {
+            val mockServer = newMockAuthServer();
+            mockServer.createContext("/v2/oauth/token", exchange -> respond(exchange, 200, "application/json",
+                "{\"access_token\":\"" + JWT + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"refresh-token\",\"org_name\":\"" + orgName + "\"}"));
+            mockServer.start();
+
+            try {
+                val future = startOperation(new LoginRequest(
+                    Optional.of("http://127.0.0.1:" + mockServer.getAddress().getPort() + "/v1/login"),
+                    Optional.empty(),
+                    false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
+                ));
+                val authorizeUrl = waitForAuthorizeUrl();
+                assertThat(authorizeUrl).isNotNull();
+                sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
+                return (LoginSuccess) future.get(10, TimeUnit.SECONDS);
+            } finally {
+                mockServer.stop(0);
+            }
+        }
+
+        @Test
+        void no_name_uses_the_org_name_and_makes_it_the_default() {
+            val success = loginToOrg("My Org");
+
+            assertThat(success.profileName()).isEqualTo(ProfileName.mkUnsafe("My Org"));
+            assertThat(success.isDefault()).isTrue();
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, false);
+            assertThat(config.lookupProfile(ProfileName.mkUnsafe("My Org")).orElseThrow().token().unsafeUnwrap()).isEqualTo(JWT);
+            assertThat(config.lookupProfile(ProfileName.DEFAULT).orElseThrow().token().unsafeUnwrap()).isEqualTo(JWT);
+        }
+
+        @Test
+        void an_org_name_held_by_an_astracs_profile_falls_back_to_default() {
+            AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
+                modCtx.createProfile(ProfileName.mkUnsafe("taken"), Fixtures.Token, AstraEnvironment.PROD)
+            );
+
+            assertThat(loginToOrg("taken").profileName()).isEqualTo(ProfileName.DEFAULT);
+            assertThat(AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("taken")).orElseThrow().isSessionToken()).isFalse();
+        }
+
         @Test
         @SneakyThrows
         void no_name_when_default_already_exists_fails_immediately_before_browser_step() {
