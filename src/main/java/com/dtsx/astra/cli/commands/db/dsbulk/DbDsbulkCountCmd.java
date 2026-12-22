@@ -60,7 +60,7 @@ public class DbDsbulkCountCmd extends AbstractDsbulkExecWithCoreOptsCmd {
             $logDir,
             $configFile,
             $flags(),
-            profile().token(),
+            astraToken(),
             $region()
         ));
     }

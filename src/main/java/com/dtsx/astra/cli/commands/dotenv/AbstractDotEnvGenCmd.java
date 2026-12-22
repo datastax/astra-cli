@@ -1,6 +1,9 @@
 package com.dtsx.astra.cli.commands.dotenv;
 
+import com.dtsx.astra.cli.commands.AstraTokenRequirement;
+import com.dtsx.astra.cli.commands.RequiresAstraToken;
 import com.dtsx.astra.cli.commands.db.AbstractDbCmd;
+import lombok.experimental.Delegate;
 import com.dtsx.astra.cli.core.CliConstants.$Db;
 import com.dtsx.astra.cli.core.CliConstants.$Keyspace;
 import com.dtsx.astra.cli.core.CliConstants.$Regions;
@@ -25,7 +28,9 @@ import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-public abstract class AbstractDotEnvGenCmd extends AbstractDbCmd<DotEnvResult> {
+public abstract class AbstractDotEnvGenCmd extends AbstractDbCmd<DotEnvResult> implements RequiresAstraToken {
+    @Delegate(types = RequiresAstraToken.class)
+    private final AstraTokenRequirement astraReq = new AstraTokenRequirement(this::profile);
     @Option(
         names = { "--file", "-f" },
         description = "The target .env file to update.",
@@ -71,11 +76,6 @@ public abstract class AbstractDotEnvGenCmd extends AbstractDbCmd<DotEnvResult> {
     protected Optional<String> $regionName;
 
     protected abstract boolean isPrint();
-
-    @Override
-    protected boolean requiresAstraCsToken() {
-        return true;
-    }
 
     @Override
     @MustBeInvokedByOverriders

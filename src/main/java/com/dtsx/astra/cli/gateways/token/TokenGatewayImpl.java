@@ -4,7 +4,7 @@ import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.datatypes.DeletionStatus;
 import com.dtsx.astra.cli.core.datatypes.NEList;
 import com.dtsx.astra.cli.core.exceptions.internal.misc.InvalidTokenException;
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
 import com.dtsx.astra.cli.core.models.RoleRef;
 import com.dtsx.astra.cli.gateways.APIProvider;
 import com.dtsx.astra.cli.gateways.org.OrgGateway;
@@ -75,7 +75,7 @@ public class TokenGatewayImpl implements TokenGateway {
     }
 
     @Override
-    public void validate(AstraToken token, AstraEnvironment env) {
+    public void validate(AuthToken token, AstraEnvironment env) {
         ctx.log().loading("Validating your Astra token", (_) -> {
             try {
                 return orgGateway.find(token, env);

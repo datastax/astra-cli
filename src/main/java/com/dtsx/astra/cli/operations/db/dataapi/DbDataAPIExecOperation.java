@@ -2,7 +2,7 @@ package com.dtsx.astra.cli.operations.db.dataapi;
 
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.Profile;
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
 import com.dtsx.astra.cli.core.models.DbRef;
 import com.dtsx.astra.cli.core.models.KeyspaceRef;
 import com.dtsx.astra.cli.core.models.RegionRef;
@@ -59,7 +59,7 @@ public class DbDataAPIExecOperation implements Operation<DataAPIExecResult> {
     ) {}
 
     public record ExecContext(
-        AstraToken token,
+        AuthToken token,
         AstraEnvironment env,
         Database db,
         String endpoint,

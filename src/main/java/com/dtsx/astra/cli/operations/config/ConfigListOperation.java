@@ -3,7 +3,7 @@ package com.dtsx.astra.cli.operations.config;
 import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
 import com.dtsx.astra.cli.operations.Operation;
 import com.dtsx.astra.cli.operations.config.ConfigListOperation.ListConfigResult;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
@@ -29,7 +29,7 @@ public class ConfigListOperation implements Operation<ListConfigResult> {
 
     public record ProfileInfo(
         String name,
-        AstraToken token,
+        AuthToken token,
         AstraEnvironment env,
         boolean isInUse
     ) {}

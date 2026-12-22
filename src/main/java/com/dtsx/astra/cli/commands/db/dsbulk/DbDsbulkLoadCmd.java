@@ -123,7 +123,7 @@ public class DbDsbulkLoadCmd extends AbstractDsbulkExecWithCoreOptsCmd {
             $logDir,
             $configFile,
             $flags(),
-            profile().token(),
+            astraToken(),
             $url,
             $delimiter,
             $mapping,

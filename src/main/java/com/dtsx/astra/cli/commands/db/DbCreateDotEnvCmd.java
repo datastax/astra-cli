@@ -1,5 +1,7 @@
 package com.dtsx.astra.cli.commands.db;
 
+import com.dtsx.astra.cli.commands.AstraTokenRequirement;
+import com.dtsx.astra.cli.commands.RequiresAstraToken;
 import com.dtsx.astra.cli.core.CliConstants.$Keyspace;
 import com.dtsx.astra.cli.core.CliConstants.$Regions;
 import com.dtsx.astra.cli.core.help.Example;
@@ -10,6 +12,7 @@ import com.dtsx.astra.cli.core.output.formats.OutputAll;
 import com.dtsx.astra.cli.operations.db.DbCreateDotEnvOperation;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import lombok.experimental.Delegate;
 import lombok.val;
 import org.jetbrains.annotations.Nullable;
 import picocli.CommandLine.ArgGroup;
@@ -57,7 +60,9 @@ import static com.dtsx.astra.cli.utils.StringUtils.NL;
     comment = "Specify the file to create/update",
     command = "${cli.name} db create-dotenv -f .env.local"
 )
-public class DbCreateDotEnvCmd extends AbstractPromptForDbCmd<CreateDotEnvResult> {
+public class DbCreateDotEnvCmd extends AbstractPromptForDbCmd<CreateDotEnvResult> implements RequiresAstraToken {
+    @Delegate(types = RequiresAstraToken.class)
+    private final AstraTokenRequirement astraReq = new AstraTokenRequirement(this::profile);
     @Option(
         names = { "--print" },
         description = "Output the .env file to stdout instead of saving it to the .env file.",
@@ -122,11 +127,6 @@ public class DbCreateDotEnvCmd extends AbstractPromptForDbCmd<CreateDotEnvResult
             @Getter
             private final Set<EnvKey> keys;
         }
-    }
-
-    @Override
-    protected boolean requiresAstraCsToken() {
-        return true;
     }
 
     @Override

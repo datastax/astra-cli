@@ -4,6 +4,7 @@ import com.dtsx.astra.cli.core.config.AstraConfig;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
 import com.dtsx.astra.cli.testlib.Fixtures;
 import com.dtsx.astra.cli.testlib.extensions.context.TestCliContext;
@@ -40,6 +41,7 @@ public class AstraConfigTest {
             val profile = AstraConfig.readAstraConfigFile(ctx.get(), path, false).lookupProfile(ProfileName.mkUnsafe("work")).orElseThrow();
 
             assertThat(profile.isSessionToken()).isTrue();
+            assertThat(profile.token()).isInstanceOf(SessionToken.class);
             assertThat(profile.token().unsafeUnwrap()).isEqualTo(JWT);
         }
 
