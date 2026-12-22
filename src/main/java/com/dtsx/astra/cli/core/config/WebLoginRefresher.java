@@ -2,12 +2,12 @@ package com.dtsx.astra.cli.core.config;
 
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
+import com.dtsx.astra.cli.core.models.RefreshToken;
 import com.dtsx.astra.cli.core.output.Hint;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway.AccessToken;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway.InvalidGrantException;
 import com.dtsx.astra.cli.utils.JwtUtils;
-import com.dtsx.astra.cli.utils.WebLoginClient;
-import com.dtsx.astra.cli.utils.WebLoginClient.AccessToken;
-import com.dtsx.astra.cli.utils.WebLoginClient.InvalidGrantException;
 import lombok.RequiredArgsConstructor;
 import lombok.val;
 
@@ -40,13 +40,13 @@ public class WebLoginRefresher {
     private final CliContext ctx;
 
     /** Called with the stored token endpoint and the refresh token. */
-    private final BiFunction<String, String, AccessToken> refreshCall;
+    private final BiFunction<String, RefreshToken, AccessToken> refreshCall;
     private final Clock clock;
 
     public static WebLoginRefresher forContext(CliContext ctx) {
         return new WebLoginRefresher(
             ctx,
-            (tokenEndpoint, refreshToken) -> new WebLoginClient(ctx, tokenEndpoint, null).refresh(refreshToken, CLIENT_ID),
+            (tokenEndpoint, refreshToken) -> ctx.gateways().mkWebLoginGateway().refresh(tokenEndpoint, refreshToken, CLIENT_ID),
             Clock.systemUTC()
         );
     }
@@ -83,7 +83,7 @@ public class WebLoginRefresher {
      * Renews the profile's access token regardless of its expiry, for when the server refused {@code refused}.
      * Does nothing if the profile did not come from a browser login, or if another process has already replaced that token.
      */
-    public void refreshNow(AstraConfig config, ProfileName profileName, AstraToken refused) {
+    public void refreshNow(AstraConfig config, ProfileName profileName, AuthToken refused) {
         config.withLock(() -> {
             config.reload();
 
@@ -129,12 +129,12 @@ public class WebLoginRefresher {
             throw loginExpired(profileName, e.getMessage());
         }
 
-        val newAccessToken = AstraToken.mkUnsafe(renewed.token()); // a session token is a JWT, which AstraToken.parse rejects
+        val newAccessToken = renewed.token();
 
         // keep the old refresh token if the server didn't rotate it. A failure to save below must not be swallowed, since the old one is now used up
         val newRefreshToken = (renewed.refreshToken() != null) ? renewed.refreshToken() : login.refreshToken();
         val assumedExpiresAt = clock.instant().plus((renewed.expiresIn() != null) ? Duration.ofSeconds(renewed.expiresIn()) : FALLBACK_LIFETIME);
-        val newExpiresAt = JwtUtils.expiresAt(renewed.token()).filter(exp -> exp.isBefore(assumedExpiresAt)).orElse(assumedExpiresAt); // never claim more than the token itself says
+        val newExpiresAt = JwtUtils.expiresAt(newAccessToken.unsafeUnwrap()).filter(exp -> exp.isBefore(assumedExpiresAt)).orElse(assumedExpiresAt); // never claim more than the token itself says
 
         config.modify((c) -> c.rotateWebTokens(login.refreshToken(), newAccessToken, newRefreshToken, newExpiresAt));
         ctx.log().debug("Web login: renewed the access token for profile ", profileName.unwrap());
@@ -151,7 +151,7 @@ public class WebLoginRefresher {
         return new AstraCliException(INVALID_TOKEN, """
           @|bold,red Error: Your login for profile '%s' has expired and could not be renewed.|@%s
         """.formatted(profileName.unwrap(), reason), List.of(
-            new Hint("Log in again:", "${cli.name} config login" + (profileName.isDefault() ? "" : " --name " + profileName.unwrap()))
+            new Hint("Log in again:", "${cli.name} config login" + (profileName.isDefault() ? "" : " " + profileName.unwrap()))
         ));
     }
 }

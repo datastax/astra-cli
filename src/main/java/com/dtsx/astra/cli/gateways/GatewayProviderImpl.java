@@ -5,7 +5,7 @@ import com.dtsx.astra.cli.core.completions.CompletionsCache;
 import com.dtsx.astra.cli.core.completions.caches.RoleCompletionsCache;
 import com.dtsx.astra.cli.core.config.SessionTokenSource;
 import com.dtsx.astra.cli.core.config.TokenSource;
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
 import com.dtsx.astra.cli.gateways.db.DbGateway;
 import com.dtsx.astra.cli.gateways.db.DbGatewayCompletionsCacheWrapper;
 import com.dtsx.astra.cli.gateways.db.DbGatewayImpl;
@@ -42,6 +42,8 @@ import com.dtsx.astra.cli.gateways.upgrade.UpgradeGatewayImpl;
 import com.dtsx.astra.cli.gateways.user.UserGateway;
 import com.dtsx.astra.cli.gateways.user.UserGatewayCompletionsCacheWrapper;
 import com.dtsx.astra.cli.gateways.user.UserGatewayImpl;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGatewayImpl;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.RequiredArgsConstructor;
 import lombok.val;
@@ -55,17 +57,17 @@ public class GatewayProviderImpl implements GatewayProvider {
     private volatile SessionTokenSource sessionLogin;
 
     @Override
-    public DbGateway mkDbGateway(AstraToken token, AstraEnvironment env, CompletionsCache dbCompletionsCache) {
+    public DbGateway mkDbGateway(AuthToken token, AstraEnvironment env, CompletionsCache dbCompletionsCache) {
         return new DbGatewayCompletionsCacheWrapper(new DbGatewayImpl(ctx(), apiProvider(token, env), env, GlobalInfoCache.INSTANCE), dbCompletionsCache);
     }
 
     @Override
-    public PcuGateway mkPcuGateway(AstraToken token, AstraEnvironment env, CompletionsCache pcuCompletionsCache) {
+    public PcuGateway mkPcuGateway(AuthToken token, AstraEnvironment env, CompletionsCache pcuCompletionsCache) {
         return new PcuGatewayCompletionsCacheWrapper(new PcuGatewayImpl(ctx(), apiProvider(token, env)), pcuCompletionsCache);
     }
 
     @Override
-    public PcuAssociationsGateway mkPcuAssociationsGateway(AstraToken token, AstraEnvironment env) {
+    public PcuAssociationsGateway mkPcuAssociationsGateway(AuthToken token, AstraEnvironment env) {
         return new PcuAssociationsGatewayImpl(ctx(), apiProvider(token, env));
     }
 
@@ -75,22 +77,22 @@ public class GatewayProviderImpl implements GatewayProvider {
     }
 
     @Override
-    public CollectionGateway mkCollectionGateway(AstraToken token, AstraEnvironment env) {
+    public CollectionGateway mkCollectionGateway(AuthToken token, AstraEnvironment env) {
         return new CollectionGatewayImpl(ctx(), apiProvider(token, env));
     }
 
     @Override
-    public KeyspaceGateway mkKeyspaceGateway(AstraToken token, AstraEnvironment env) {
+    public KeyspaceGateway mkKeyspaceGateway(AuthToken token, AstraEnvironment env) {
         return new KeyspaceGatewayImpl(ctx(), apiProvider(token, env));
     }
 
     @Override
-    public CdcGateway mkCdcGateway(AstraToken token, AstraEnvironment env) {
+    public CdcGateway mkCdcGateway(AuthToken token, AstraEnvironment env) {
         return new CdcGatewayImpl(ctx(), apiProvider(token, env));
     }
 
     @Override
-    public RegionGateway mkRegionGateway(AstraToken token, AstraEnvironment env) {
+    public RegionGateway mkRegionGateway(AuthToken token, AstraEnvironment env) {
         return new RegionGatewayImpl(ctx(), apiProvider(token, env));
     }
 
@@ -100,27 +102,27 @@ public class GatewayProviderImpl implements GatewayProvider {
     }
 
     @Override
-    public StreamingGateway mkStreamingGateway(AstraToken token, AstraEnvironment env, CompletionsCache tenantCompletionsCache) {
+    public StreamingGateway mkStreamingGateway(AuthToken token, AstraEnvironment env, CompletionsCache tenantCompletionsCache) {
         return new StreamingGatewayCompletionsCacheWrapper(new StreamingGatewayImpl(ctx(), apiProvider(token, env)), tenantCompletionsCache);
     }
 
     @Override
-    public RoleGateway mkRoleGateway(AstraToken token, AstraEnvironment env, CompletionsCache roleCompletionsCache) {
+    public RoleGateway mkRoleGateway(AuthToken token, AstraEnvironment env, CompletionsCache roleCompletionsCache) {
         return new RoleGatewayPersistentCacheWrapper(ctx(), new RoleGatewayCompletionsCacheWrapper(new RoleGatewayImpl(ctx(), apiProvider(token, env)), roleCompletionsCache), ctx().home().dirs.cache::use);
     }
 
     @Override
-    public TableGateway mkTableGateway(AstraToken token, AstraEnvironment env) {
+    public TableGateway mkTableGateway(AuthToken token, AstraEnvironment env) {
         return new TableGatewayImpl(ctx(), apiProvider(token, env));
     }
 
     @Override
-    public TokenGateway mkTokenGateway(AstraToken token, AstraEnvironment env) {
+    public TokenGateway mkTokenGateway(AuthToken token, AstraEnvironment env) {
         return new TokenGatewayImpl(ctx(), apiProvider(token, env), mkRoleGateway(token, env, new RoleCompletionsCache(ctx())), mkOrgGateway());
     }
 
     @Override
-    public UserGateway mkUserGateway(AstraToken token, AstraEnvironment env, CompletionsCache userCompletionsCache) {
+    public UserGateway mkUserGateway(AuthToken token, AstraEnvironment env, CompletionsCache userCompletionsCache) {
         return new UserGatewayCompletionsCacheWrapper(new UserGatewayImpl(ctx(), apiProvider(token, env), new RoleGatewayImpl(ctx(), apiProvider(token, env))), userCompletionsCache);
     }
 
@@ -130,16 +132,21 @@ public class GatewayProviderImpl implements GatewayProvider {
     }
 
     @Override
+    public WebLoginGateway mkWebLoginGateway() {
+        return new WebLoginGatewayImpl(ctx());
+    }
+
+    @Override
     public void useSessionLogin(SessionTokenSource login) {
         this.sessionLogin = login;
     }
 
-    private APIProvider apiProvider(AstraToken token, AstraEnvironment env) {
+    private APIProvider apiProvider(AuthToken token, AstraEnvironment env) {
         return APIProvider.mkDefault(ctx(), tokenSource(token), env);
     }
 
     // commands pass profile().token(), which is the token of the login when the command started, so that is how its gateways are told apart from a --token
-    public TokenSource tokenSource(AstraToken token) {
+    public TokenSource tokenSource(AuthToken token) {
         val login = sessionLogin;
         return (login != null && login.isFor(token)) ? login : TokenSource.constant(token);
     }

@@ -1,6 +1,6 @@
 package com.dtsx.astra.cli.core.config;
 
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
 import com.dtsx.astra.cli.utils.JwtUtils;
 import lombok.val;
 
@@ -22,13 +22,13 @@ public class SessionTokenSource implements TokenSource {
     private final WebLoginRefresher refresher;
     private final AstraConfig config;
     private final ProfileName profileName;
-    private final AstraToken initial;
+    private final AuthToken initial;
     private final Clock clock;
 
-    private AstraToken current;
+    private AuthToken current;
     private Instant retryAt = Instant.MIN;
 
-    public SessionTokenSource(WebLoginRefresher refresher, AstraConfig config, ProfileName profileName, AstraToken token, Clock clock) {
+    public SessionTokenSource(WebLoginRefresher refresher, AstraConfig config, ProfileName profileName, AuthToken token, Clock clock) {
         this.refresher = refresher;
         this.config = config;
         this.profileName = profileName;
@@ -38,12 +38,12 @@ public class SessionTokenSource implements TokenSource {
     }
 
     /** Whether {@code token} is the one this login had when the command started, which is what commands pass to the gateways. */
-    public boolean isFor(AstraToken token) {
+    public boolean isFor(AuthToken token) {
         return initial.equals(token);
     }
 
     @Override
-    public synchronized AstraToken get() {
+    public synchronized AuthToken get() {
         val now = clock.instant();
 
         if (now.isBefore(retryAt) || !expiresWithinMargin(now)) {
@@ -78,7 +78,7 @@ public class SessionTokenSource implements TokenSource {
             .orElse(true); // not a readable JWT, so leave it to the stored expiry that the refresher checks
     }
 
-    private AstraToken tokenInConfig() {
+    private AuthToken tokenInConfig() {
         return config.lookupProfile(profileName).map(Profile::token).orElse(current);
     }
 }

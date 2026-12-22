@@ -119,7 +119,7 @@ public class DbDsbulkUnloadCmd extends AbstractDsbulkExecWithCoreOptsCmd {
             $logDir,
             $configFile,
             $flags(),
-            profile().token(),
+            astraToken(),
             $url,
             $delimiter,
             $mapping,

@@ -12,6 +12,8 @@ import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.config.SessionTokenSource;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGatewayImpl;
 import com.dtsx.astra.cli.core.output.ExitCode;
 import com.dtsx.astra.cli.core.properties.CliPropertiesImpl;
 import com.dtsx.astra.cli.operations.Operation;
@@ -198,7 +200,7 @@ public class AbstractConnectedCmdTest {
 
             assertThatThrownBy(cmd::profileContext)
                 .isInstanceOf(AstraCliException.class)
-                .satisfies(e -> assertThat(((AstraCliException) e).nextSteps()).anyMatch(h -> h.command().equals("${cli.name} config login --name work")));
+                .satisfies(e -> assertThat(((AstraCliException) e).nextSteps()).anyMatch(h -> h.command().equals("${cli.name} config login work")));
         }
 
         @Example
@@ -238,6 +240,7 @@ public class AbstractConnectedCmdTest {
                 exchange.getResponseBody().close();
             });
             server.start();
+            useRealLoginGateway(new ArrayList<>());
             return server;
         }
 
@@ -348,14 +351,23 @@ public class AbstractConnectedCmdTest {
 
         private List<SessionTokenSource> recordSessionLogins() {
             val logins = new ArrayList<SessionTokenSource>();
+            useRealLoginGateway(logins);
+            return logins;
+        }
 
+        // renewal talks to the token server above, so it needs the real gateway rather than a mock
+        private void useRealLoginGateway(List<SessionTokenSource> logins) {
             ctx.modify(c -> c.withGateways(new GatewayProviderMock() {
+                @Override
+                public WebLoginGateway mkWebLoginGateway() {
+                    return new WebLoginGatewayImpl(ctx.get());
+                }
+
                 @Override
                 public void useSessionLogin(SessionTokenSource login) {
                     logins.add(login);
                 }
             }));
-            return logins;
         }
 
         @Example

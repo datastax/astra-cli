@@ -7,6 +7,9 @@ import com.dtsx.astra.cli.core.datatypes.Either;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
 import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
+import com.dtsx.astra.cli.core.models.RefreshToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.core.parsers.ini.IniFile;
 import com.dtsx.astra.cli.core.parsers.ini.IniParseException;
@@ -149,17 +152,17 @@ public class AstraConfig {
 
         // a session token is a JWT, which AstraToken.parse rejects (it only accepts AstraCS: tokens)
         val token = (useAppToken)
-            ? AstraToken.parse(tokenStr).getRight(msg ->
+            ? (AuthToken) AstraToken.parse(tokenStr).getRight(msg ->
                 new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing @'!" + TOKEN_KEY + "!@: " + msg), configFile)
             )
-            : AstraToken.mkUnsafe(tokenStr);
+            : SessionToken.mkUnsafe(tokenStr);
 
         val env = lookupEnvironment(section)
             .getRight(msg ->
                 new AstraConfigFileException(invalidProfileMsg(section.name(), msg), configFile)
             );
 
-        return new Profile(Optional.of(profileName), token, env, useAppToken ? Profile.TokenKind.ASTRA_CS : Profile.TokenKind.SESSION);
+        return new Profile(Optional.of(profileName), token, env);
     }
 
     private static String invalidProfileMsg(String profileName, String issue) {
@@ -242,7 +245,7 @@ public class AstraConfig {
     }
 
     /** What is needed to renew the access token of a profile that was created by a browser login. */
-    public record WebLogin(Instant expiresAt, String refreshToken) {
+    public record WebLogin(Instant expiresAt, RefreshToken refreshToken) {
         @Override
         public String toString() {
             return "WebLogin[expiresAt=" + expiresAt + ", refreshToken=<hidden>]";
@@ -260,7 +263,7 @@ public class AstraConfig {
                 if (expiresAt.isEmpty() || refreshToken.isEmpty()) {
                     return Optional.empty();
                 }
-                return Optional.of(new WebLogin(expiresAt.get(), refreshToken.get()));
+                return Optional.of(new WebLogin(expiresAt.get(), RefreshToken.mkUnsafe(refreshToken.get())));
             });
     }
 
@@ -305,7 +308,7 @@ public class AstraConfig {
      * {@link ProfileModificationCtx#setDefault} makes a copy under a second name. Empty if it isn't a browser login.
      */
     public List<ProfileName> profilesSharingLogin(ProfileName profileName) {
-        val target = lookupSection(profileName.unwrap()).filter(AstraConfig::isWebLogin);
+        val target = lookupSection(profileName.unwrap()).filter(this::isWebLogin);
 
         if (target.isEmpty()) {
             return List.of();
@@ -313,13 +316,13 @@ public class AstraConfig {
         val secret = loginSecret(target.get());
 
         return backingIniFile.getSections().stream()
-            .filter(AstraConfig::isWebLogin)
+            .filter(this::isWebLogin)
             .filter((s) -> secret.equals(loginSecret(s)))
             .map((s) -> ProfileName.mkUnsafe(s.name()))
             .toList();
     }
 
-    private static boolean isWebLogin(IniSection section) {
+    private boolean isWebLogin(IniSection section) {
         return section.lookupKey(TOKEN_KEY).isEmpty()
             && (section.lookupKey(TOKEN_EXPIRES_AT_KEY).isPresent()
                 || section.lookupKey(SESSION_TOKEN_KEY).isPresent()
@@ -327,7 +330,7 @@ public class AstraConfig {
     }
 
     /** What identifies a login: its refresh token, or its session token. */
-    private static String loginSecret(IniSection section) {
+    private String loginSecret(IniSection section) {
         return section.lookupKey(REFRESH_TOKEN_KEY).filter(r -> !r.isBlank())
             .or(() -> section.lookupKey(SESSION_TOKEN_KEY))
             .orElse("");
@@ -429,11 +432,11 @@ public class AstraConfig {
         /**
          * Creates a profile holding the access token of a browser login, plus its refresh token and expiry.
          */
-        public void createWebProfile(ProfileName name, AstraToken accessToken, String refreshToken, Instant expiresAt, AstraEnvironment env) {
+        public void createWebProfile(ProfileName name, SessionToken accessToken, RefreshToken refreshToken, Instant expiresAt, AstraEnvironment env) {
             iniTransforms.add(ini -> {
                 ini.addSection(name.unwrap(), new TreeMap<>() {{
                     put(SESSION_TOKEN_KEY, accessToken.unsafeUnwrap());
-                    put(REFRESH_TOKEN_KEY, refreshToken);
+                    put(REFRESH_TOKEN_KEY, refreshToken.unsafeUnwrap());
                     put(TOKEN_EXPIRES_AT_KEY, String.valueOf(expiresAt.getEpochSecond()));
                     if (env != PROD) {
                         put(ENV_KEY, env.name());
@@ -461,7 +464,7 @@ public class AstraConfig {
         /**
          * Updates the access token, refresh token, and expiry for all profiles sharing {@code oldRefreshToken}.
          */
-        public void rotateWebTokens(String oldRefreshToken, AstraToken newAccessToken, String newRefreshToken, Instant newExpiresAt) {
+        public void rotateWebTokens(RefreshToken oldRefreshToken, SessionToken newAccessToken, RefreshToken newRefreshToken, Instant newExpiresAt) {
             iniTransforms.add(ini -> {
                 val nodes = ini.nodes();
 
@@ -472,7 +475,7 @@ public class AstraConfig {
 
                     val stored = section.lookupKey(REFRESH_TOKEN_KEY).orElse(null);
 
-                    if (stored == null || !MessageDigest.isEqual(stored.getBytes(StandardCharsets.UTF_8), oldRefreshToken.getBytes(StandardCharsets.UTF_8))) {
+                    if (stored == null || !MessageDigest.isEqual(stored.getBytes(StandardCharsets.UTF_8), oldRefreshToken.unsafeUnwrap().getBytes(StandardCharsets.UTF_8))) {
                         continue;
                     }
 
@@ -480,7 +483,7 @@ public class AstraConfig {
                         .filter(p -> !p.key().equals(SESSION_TOKEN_KEY) && !p.key().equals(REFRESH_TOKEN_KEY) && !p.key().equals(TOKEN_EXPIRES_AT_KEY))
                         .toList());
                     pairs.add(new IniKVPair(List.of(), SESSION_TOKEN_KEY, newAccessToken.unsafeUnwrap()));
-                    pairs.add(new IniKVPair(List.of(), REFRESH_TOKEN_KEY, newRefreshToken));
+                    pairs.add(new IniKVPair(List.of(), REFRESH_TOKEN_KEY, newRefreshToken.unsafeUnwrap()));
                     pairs.add(new IniKVPair(List.of(), TOKEN_EXPIRES_AT_KEY, String.valueOf(newExpiresAt.getEpochSecond())));
                     nodes.set(i, new IniSection(section.name(), pairs));
                 }

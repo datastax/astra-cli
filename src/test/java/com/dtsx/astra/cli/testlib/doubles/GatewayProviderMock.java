@@ -1,7 +1,7 @@
 package com.dtsx.astra.cli.testlib.doubles;
 
 import com.dtsx.astra.cli.core.completions.CompletionsCache;
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
 import com.dtsx.astra.cli.gateways.GatewayProvider;
 import com.dtsx.astra.cli.gateways.SomeGateway;
 import com.dtsx.astra.cli.gateways.db.DbGateway;
@@ -19,6 +19,7 @@ import com.dtsx.astra.cli.gateways.streaming.StreamingGateway;
 import com.dtsx.astra.cli.gateways.token.TokenGateway;
 import com.dtsx.astra.cli.gateways.upgrade.UpgradeGateway;
 import com.dtsx.astra.cli.gateways.user.UserGateway;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.AllArgsConstructor;
 import lombok.NoArgsConstructor;
@@ -114,18 +115,22 @@ public class GatewayProviderMock implements GatewayProvider {
         return returnIfEnabled(UpgradeGateway.class);
     }
 
+    public WebLoginGateway webLoginGateway() {
+        return returnIfEnabled(WebLoginGateway.class);
+    }
+
     @Override
-    public DbGateway mkDbGateway(AstraToken token, AstraEnvironment env, CompletionsCache dbCompletionsCache) {
+    public DbGateway mkDbGateway(AuthToken token, AstraEnvironment env, CompletionsCache dbCompletionsCache) {
         return dbGateway();
     }
 
     @Override
-    public PcuGateway mkPcuGateway(AstraToken token, AstraEnvironment env, CompletionsCache pcuCompletionsCache) {
+    public PcuGateway mkPcuGateway(AuthToken token, AstraEnvironment env, CompletionsCache pcuCompletionsCache) {
         return pcuGateway();
     }
 
     @Override
-    public PcuAssociationsGateway mkPcuAssociationsGateway(AstraToken token, AstraEnvironment env) {
+    public PcuAssociationsGateway mkPcuAssociationsGateway(AuthToken token, AstraEnvironment env) {
         return pcuAssociationsGateway();
     }
 
@@ -135,22 +140,22 @@ public class GatewayProviderMock implements GatewayProvider {
     }
 
     @Override
-    public CollectionGateway mkCollectionGateway(AstraToken token, AstraEnvironment env) {
+    public CollectionGateway mkCollectionGateway(AuthToken token, AstraEnvironment env) {
         return collectionGateway();
     }
 
     @Override
-    public KeyspaceGateway mkKeyspaceGateway(AstraToken token, AstraEnvironment env) {
+    public KeyspaceGateway mkKeyspaceGateway(AuthToken token, AstraEnvironment env) {
         return keyspaceGateway();
     }
 
     @Override
-    public CdcGateway mkCdcGateway(AstraToken token, AstraEnvironment env) {
+    public CdcGateway mkCdcGateway(AuthToken token, AstraEnvironment env) {
         return cdcGateway();
     }
 
     @Override
-    public RegionGateway mkRegionGateway(AstraToken token, AstraEnvironment env) {
+    public RegionGateway mkRegionGateway(AuthToken token, AstraEnvironment env) {
         return regionGateway();
     }
 
@@ -160,33 +165,38 @@ public class GatewayProviderMock implements GatewayProvider {
     }
 
     @Override
-    public StreamingGateway mkStreamingGateway(AstraToken token, AstraEnvironment env, CompletionsCache tenantCompletionsCache) {
+    public StreamingGateway mkStreamingGateway(AuthToken token, AstraEnvironment env, CompletionsCache tenantCompletionsCache) {
         return streamingGateway();
     }
 
     @Override
-    public RoleGateway mkRoleGateway(AstraToken token, AstraEnvironment env, CompletionsCache roleCompletionsCache) {
+    public RoleGateway mkRoleGateway(AuthToken token, AstraEnvironment env, CompletionsCache roleCompletionsCache) {
         return roleGateway();
     }
 
     @Override
-    public TableGateway mkTableGateway(AstraToken token, AstraEnvironment env) {
+    public TableGateway mkTableGateway(AuthToken token, AstraEnvironment env) {
         return tableGateway();
     }
 
     @Override
-    public TokenGateway mkTokenGateway(AstraToken token, AstraEnvironment env) {
+    public TokenGateway mkTokenGateway(AuthToken token, AstraEnvironment env) {
         return tokenGateway();
     }
 
     @Override
-    public UserGateway mkUserGateway(AstraToken token, AstraEnvironment env, CompletionsCache userCompletionsCache) {
+    public UserGateway mkUserGateway(AuthToken token, AstraEnvironment env, CompletionsCache userCompletionsCache) {
         return userGateway();
     }
 
     @Override
     public UpgradeGateway mkUpgradeGateway() {
         return upgradeGateway();
+    }
+
+    @Override
+    public WebLoginGateway mkWebLoginGateway() {
+        return webLoginGateway();
     }
 
     public GatewayProviderMock withInstance(SomeGateway instance) {

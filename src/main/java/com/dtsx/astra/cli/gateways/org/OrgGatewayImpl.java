@@ -1,7 +1,7 @@
 package com.dtsx.astra.cli.gateways.org;
 
 import com.dtsx.astra.cli.core.CliContext;
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
 import com.dtsx.astra.sdk.AstraOpsClient;
 import com.dtsx.astra.sdk.exception.AuthenticationException;
 import com.dtsx.astra.sdk.org.domain.Organization;
@@ -18,14 +18,14 @@ public class OrgGatewayImpl implements OrgGateway {
     private final CliContext ctx;
 
     @Override
-    public Organization find(AstraToken token, AstraEnvironment env) {
+    public Organization find(AuthToken token, AstraEnvironment env) {
         return ctx.log().loading("Fetching details about the current organization", (_) ->
             new AstraOpsClient(token.unsafeUnwrap(), env).getOrganization()
         );
     }
 
     @Override
-    public Optional<Pair<AstraEnvironment, Organization>> findEnvHint(AstraToken token) {
+    public Optional<Pair<AstraEnvironment, Organization>> findEnvHint(AuthToken token) {
         val baseMsg = "Resolving the Astra environment for the given token";
 
         return ctx.log().loading(baseMsg, (updateMsg) -> {

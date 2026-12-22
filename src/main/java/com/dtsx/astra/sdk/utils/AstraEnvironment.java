@@ -19,7 +19,8 @@ public final class AstraEnvironment {
         "PROD",
         "https://api.astra.datastax.com/v2",
         ".apps.astra.datastax.com",
-        ".api.streaming.datastax.com"
+        ".api.streaming.datastax.com",
+        Optional.of("https://astra.datastax.com")
     );
 
     public static final AstraEnvironment DEV = new AstraEnvironment(
@@ -27,7 +28,8 @@ public final class AstraEnvironment {
         "DEV",
         "https://api.dev.cloud.datastax.com/v2",
         ".apps.astra-dev.datastax.com",
-        ".api.dev.streaming.datastax.com"
+        ".api.dev.streaming.datastax.com",
+        Optional.empty() // not known yet; 'astra config login' needs --login-url
     );
 
     public static final AstraEnvironment TEST = new AstraEnvironment(
@@ -35,7 +37,8 @@ public final class AstraEnvironment {
         "TEST",
         "https://api.test.cloud.datastax.com/v2",
         ".apps.astra-test.datastax.com",
-        ".api.staging.streaming.datastax.com"
+        ".api.staging.streaming.datastax.com",
+        Optional.empty() // not known yet; 'astra config login' needs --login-url
     );
 
     public static final String LOCAL_NAME = "LOCAL";
@@ -50,12 +53,15 @@ public final class AstraEnvironment {
     private final String appsSuffix;
     private final String streamingV3Suffix;
 
+    /** The host-only origin of the login server of this environment, if it is known. */
+    private final Optional<String> loginUrl;
+
     public boolean isLocal() {
         return this.ordinal == -1;
     }
 
     public static AstraEnvironment local(String endpoint) {
-        return new AstraEnvironment(-1, LOCAL_NAME, endpoint, "n/a", "n/a"); // TODO figure out what to do with these endpoints
+        return new AstraEnvironment(-1, LOCAL_NAME, endpoint, "n/a", "n/a", Optional.empty()); // TODO figure out what to do with these endpoints
     }
 
     public static AstraEnvironment[] values() {
