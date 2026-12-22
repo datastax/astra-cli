@@ -99,7 +99,7 @@ public class LoginOperation implements Operation<LoginResult> {
      * What the user asked for with {@code astra config login}. Everything here is a request; the consent screen can narrow what is granted.
      *
      * @param loginBaseUrl Overrides the login URL of the environment; its origin is the issuer the authorization server metadata must match.
-     * @param profileName  Profile to create or overwrite. Empty means {@code default}.
+     * @param profileName  Profile to create or overwrite. Empty means one named after the org, else {@code default}.
      * @param setAsDefault Whether the new profile also becomes the default profile.
      * @param resource     RFC 8707 resource indicator to send. Overrides the ones derived from {@code database}; with neither, no resource is sent.
      * @param database     Database endpoints to request; the database URL derived from each is sent as a {@code resource}.
@@ -334,21 +334,28 @@ public class LoginOperation implements Operation<LoginResult> {
             return astraCsError.get();
         }
 
-        // Profiles that hold a copy of the login being replaced (the default one, see setDefault) would otherwise keep its old token.
-        val copiesOfReplacedLogin = config.profilesSharingLogin(profileName).stream()
-            .filter(name -> !name.equals(profileName))
-            .toList();
-
-        // The login being replaced stays valid at the server until it is revoked. It is revoked with its own stored grant,
-        // because this login may have been made against a different login URL.
-        val replacedLogin = config.lookupProfile(profileName)
-            .filter(Profile::isSessionToken)
-            .map(old -> new ReplacedLogin(LogoutOperation.tokenToRevoke(config, profileName, old), config.lookupLoginGrant(profileName)));
-
         val exchange = doExchange(discovery.tokenEndpoint(), callback.code().get(), codeVerifier, redirectUri, resources);
         if (exchange.error() != null) {
             return new LoginError(exchange.error());
         }
+
+        val orgProfileName = request.profileName().isEmpty()
+            ? exchange.orgName().flatMap(org -> usableProfileName(config, org))
+            : Optional.<ProfileName>empty();
+        val savedName = orgProfileName.orElse(profileName);
+        // an org named profile takes the place of 'default' as the first login, so it becomes the default too
+        val makeDefault = request.setAsDefault() || orgProfileName.isPresent();
+
+        // Profiles that hold a copy of the login being replaced (the default one, see setDefault) would otherwise keep its old token.
+        val copiesOfReplacedLogin = config.profilesSharingLogin(savedName).stream()
+            .filter(name -> !name.equals(savedName))
+            .toList();
+
+        // The login being replaced stays valid at the server until it is revoked. It is revoked with its own stored grant,
+        // because this login may have been made against a different login URL.
+        val replacedLogin = config.lookupProfile(savedName)
+            .filter(Profile::isSessionToken)
+            .map(old -> new ReplacedLogin(LogoutOperation.tokenToRevoke(config, savedName, old), config.lookupLoginGrant(savedName)));
 
         final LoginSuccess success;
         try {
@@ -366,17 +373,17 @@ public class LoginOperation implements Operation<LoginResult> {
             );
 
             config.modify(modCtx -> {
-                modCtx.deleteProfile(profileName);
-                modCtx.createWebProfile(profileName, token, exchange.refreshToken(), expiresAt, env);
-                modCtx.setLoginGrant(profileName, grant);
-                copiesOfReplacedLogin.forEach(copy -> modCtx.copyProfile(profileName, copy));
-                if (request.setAsDefault() && !profileName.isDefault()) {
-                    modCtx.setDefault(profileName);
+                modCtx.deleteProfile(savedName);
+                modCtx.createWebProfile(savedName, token, exchange.refreshToken(), expiresAt, env);
+                modCtx.setLoginGrant(savedName, grant);
+                copiesOfReplacedLogin.forEach(copy -> modCtx.copyProfile(savedName, copy));
+                if (makeDefault && !savedName.isDefault()) {
+                    modCtx.setDefault(savedName);
                 }
             });
 
-            val isDefault = profileName.isDefault() || request.setAsDefault();
-            success = new LoginSuccess(profileName, isDefault, scope, grantedScope(exchange.accessToken().unsafeUnwrap(), exchange.scope()));
+            val isDefault = savedName.isDefault() || makeDefault;
+            success = new LoginSuccess(savedName, isDefault, scope, grantedScope(exchange.accessToken().unsafeUnwrap(), exchange.scope()));
         } catch (Exception e) {
             revokeAfterFailedSave(discovery, exchange);
             throw e;
@@ -397,6 +404,13 @@ public class LoginOperation implements Operation<LoginResult> {
             replaced.token()
         );
         ctx.log().debug("Login: revoking the replaced login: ", revocation.name());
+    }
+
+    /** The org's name as a profile name, unless it cannot be one or an AstraCS profile already has it. */
+    private Optional<ProfileName> usableProfileName(AstraConfig config, String orgName) {
+        return ProfileName.parse(orgName).fold(_ -> Optional.<ProfileName>empty(), Optional::of)
+            .filter(name -> !name.unwrap().matches("(?s).*[\\[\\]\\r\\n].*"))
+            .filter(name -> config.lookupProfile(name).map(Profile::isSessionToken).orElse(true));
     }
 
     private Optional<LoginError> astraCsProfileError(AstraConfig config, ProfileName profileName) {
@@ -558,9 +572,9 @@ public class LoginOperation implements Operation<LoginResult> {
     // -----------------------------------------------------------------------------------------
 
     /** On success {@code accessToken}, {@code refreshToken} and {@code expiresIn} are set and {@code error} is null; on failure only {@code error} is set. {@code scope} is the token response's, when it has one. */
-    private record ExchangeOutcome(SessionToken accessToken, RefreshToken refreshToken, long expiresIn, String scope, String error) {
-        static ExchangeOutcome ok(SessionToken accessToken, RefreshToken refreshToken, long expiresIn, String scope) { return new ExchangeOutcome(accessToken, refreshToken, expiresIn, scope, null); }
-        static ExchangeOutcome failure(String error) { return new ExchangeOutcome(null, null, 0, null, error); }
+    private record ExchangeOutcome(SessionToken accessToken, RefreshToken refreshToken, long expiresIn, String scope, Optional<String> orgName, String error) {
+        static ExchangeOutcome ok(SessionToken accessToken, RefreshToken refreshToken, long expiresIn, String scope, Optional<String> orgName) { return new ExchangeOutcome(accessToken, refreshToken, expiresIn, scope, orgName, null); }
+        static ExchangeOutcome failure(String error) { return new ExchangeOutcome(null, null, 0, null, Optional.empty(), error); }
     }
 
     private ExchangeOutcome doExchange(String tokenEndpoint, String code, String codeVerifier, String redirectUri, List<String> resources) {
@@ -615,7 +629,9 @@ public class LoginOperation implements Operation<LoginResult> {
                 " expires_in=", String.valueOf(expiresIn), " refresh_token=present");
             logTokenClaims(accessToken);
 
-            return ExchangeOutcome.ok(SessionToken.mkUnsafe(accessToken), RefreshToken.mkUnsafe(refreshToken), expiresIn, nonBlank(body.path("scope").asText("")).orElse(null));
+            // sec-eng is adding org_name to the token response; it is absent until that ships
+            val orgName = nonBlank(body.path("org_name").asText(""));
+            return ExchangeOutcome.ok(SessionToken.mkUnsafe(accessToken), RefreshToken.mkUnsafe(refreshToken), expiresIn, nonBlank(body.path("scope").asText("")).orElse(null), orgName);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return ExchangeOutcome.failure("Token exchange was interrupted.");

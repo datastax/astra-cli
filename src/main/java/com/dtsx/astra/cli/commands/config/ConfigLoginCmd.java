@@ -64,7 +64,7 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
 public class ConfigLoginCmd extends AbstractOperationalCmd<LoginResult> {
     @Parameters(
         arity = "0..1",
-        description = { "Unique name for the profile", SHOW_CUSTOM_DEFAULT + "default, only if no default profile exists yet" },
+        description = { "Unique name for the profile", SHOW_CUSTOM_DEFAULT + "the org name, else 'default'; only if no default profile exists yet" },
         paramLabel = $Profile.LABEL
     )
     public Optional<ProfileName> $profileName;
