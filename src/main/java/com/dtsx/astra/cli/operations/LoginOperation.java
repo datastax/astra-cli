@@ -57,7 +57,7 @@ import static com.dtsx.astra.cli.core.config.WebLoginRefresher.CLIENT_ID;
  * Uses the OAuth 2.0 Authorization Code flow with PKCE (RFC 7636, S256) and a loopback redirect (RFC 8252):
  *
  * <ol>
- *   <li>Read the authorization server metadata (RFC 8414, then OpenID Connect discovery) and check its {@code issuer} against the URL it came from.</li>
+ *   <li>Read the authorization server metadata (RFC 8414) and check its {@code issuer} against the URL it came from.</li>
  *   <li>Generate a random {@code code_verifier}; derive {@code code_challenge = BASE64URL(SHA256(verifier))}.</li>
  *   <li>Open the discovered authorization endpoint in the browser with the challenge and a random {@code state}.</li>
  *   <li>Receive {@code ?code=&state=&iss=} on {@code http://127.0.0.1:<port>/callback}.</li>
@@ -68,8 +68,7 @@ import static com.dtsx.astra.cli.core.config.WebLoginRefresher.CLIENT_ID;
 public class LoginOperation implements Operation<LoginResult> {
     private static final int TIMEOUT_SECONDS = 300;
     private static final String CALLBACK_PATH = "/callback";
-    private static final String OAUTH_METADATA_PATH = "/.well-known/oauth-authorization-server";
-    private static final String OIDC_METADATA_PATH = "/.well-known/openid-configuration";
+    private static final String METADATA_PATH = "/.well-known/oauth-authorization-server";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private static final String SUCCESS_HTML = """
@@ -451,11 +450,6 @@ public class LoginOperation implements Operation<LoginResult> {
     /** The metadata fields this flow depends on. {@code revocationEndpoint} is null when the server advertises none. */
     private record Discovery(String issuer, String authorizationEndpoint, String tokenEndpoint, String revocationEndpoint) {}
 
-    /** The issuer is always a host-only origin (see {@link #issuerFor}), so these are the two addresses the spec lists for it. */
-    private static List<String> discoveryUrls(String issuer) {
-        return List.of(issuer + OAUTH_METADATA_PATH, issuer + OIDC_METADATA_PATH);
-    }
-
     /** {@code https}, except that plain {@code http} is accepted for a loopback host (RFC 8252 §8.3), which is how the tests run a fake server. */
     private static void requireSecure(String what, String url) throws IOException {
         final URI uri;
@@ -482,31 +476,25 @@ public class LoginOperation implements Operation<LoginResult> {
     private static Discovery fetchDiscovery(String issuer) throws IOException, InterruptedException {
         requireSecure("the login URL", issuer);
         @Cleanup val httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-        val tried = new ArrayList<String>();
+        // the issuer is always a host-only origin (see issuerFor), so RFC 8414 puts the metadata at this address
+        val url = issuer + METADATA_PATH;
+        val httpReq = HttpRequest.newBuilder(URI.create(url))
+            .timeout(Duration.ofSeconds(15))
+            .header("Accept", "application/json")
+            .GET()
+            .build();
 
-        for (val url : discoveryUrls(issuer)) {
-            val httpReq = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(15))
-                .header("Accept", "application/json")
-                .GET()
-                .build();
-
-            HttpResponse<String> httpResp;
-            try {
-                httpResp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
-            } catch (IOException e) {
-                tried.add(url + " (" + e.getMessage() + ")");
-                continue;
-            }
-
-            if (httpResp.statusCode() != 200) {
-                tried.add(url + " (HTTP " + httpResp.statusCode() + ")");
-                continue;
-            }
-            return parseDiscovery(url, issuer, httpResp.body());
+        final HttpResponse<String> httpResp;
+        try {
+            httpResp = httpClient.send(httpReq, HttpResponse.BodyHandlers.ofString());
+        } catch (IOException e) {
+            throw new IOException("could not reach " + url + " (" + e.getMessage() + ")");
         }
 
-        throw new IOException("no authorization server metadata was found; tried " + String.join(", ", tried));
+        if (httpResp.statusCode() != 200) {
+            throw new IOException("no authorization server metadata at " + url + " (HTTP " + httpResp.statusCode() + ")");
+        }
+        return parseDiscovery(url, issuer, httpResp.body());
     }
 
     private static Discovery parseDiscovery(String url, String issuer, String body) throws IOException {
