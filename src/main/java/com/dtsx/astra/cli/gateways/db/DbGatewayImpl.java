@@ -33,7 +33,7 @@ import static com.dtsx.astra.sdk.db.domain.DatabaseStatusType.*;
 public class DbGatewayImpl implements DbGateway {
     private final CliContext ctx;
     private final APIProvider api;
-    private final AstraToken token;
+    private final AuthToken token;
     private final AstraEnvironment env;
     private final DbCache dbCache;
 

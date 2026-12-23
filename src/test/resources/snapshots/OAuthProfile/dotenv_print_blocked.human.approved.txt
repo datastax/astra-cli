@@ -1,0 +1,9 @@
+---- meta ----
+command: astra dotenv print --db two_regions_db
+exit_code: 2
+---- output ----
+stderr: Error: 'astra dotenv print' needs an AstraCS token, but profile 'work' holds a short-lived login token (JWT).
+stderr: 
+stderr: # Use a profile with an AstraCS token:
+stderr: $ astra config use prod
+---- end ----

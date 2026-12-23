@@ -1,0 +1,12 @@
+---- meta ----
+command: astra config list
+exit_code: 0
+---- output ----
+stdout: ┌──────┬────────────────┬───────┐
+stdout: │ env  │ configuration  │ type  │
+stdout: ├──────┼────────────────┼───────┤
+stdout: │ DEV  │ work           │ jwt   │
+stdout: │ DEV  │ prod           │ token │
+stdout: │ DEV  │ staging        │ token │
+stdout: └──────┴────────────────┴───────┘
+---- end ----

@@ -1,7 +1,7 @@
 package com.dtsx.astra.cli.commands.token;
 
 import com.dtsx.astra.cli.core.CliConstants.$Copy;
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
 import com.dtsx.astra.cli.core.output.formats.OutputAll;
 import com.dtsx.astra.cli.operations.Operation;
 import com.dtsx.astra.cli.operations.token.TokenGetOperation;
@@ -12,7 +12,7 @@ import picocli.CommandLine.Option;
 
 import java.util.function.Supplier;
 
-public abstract class TokenGetImpl extends AbstractTokenCmd<AstraToken> {
+public abstract class TokenGetImpl extends AbstractTokenCmd<AuthToken> {
     @Option(
         names = { $Copy.SHORT, $Copy.LONG },
         description = "Copy the token to clipboard instead of printing it"
@@ -26,7 +26,7 @@ public abstract class TokenGetImpl extends AbstractTokenCmd<AstraToken> {
     boolean $validate;
 
     @Override
-    public final OutputAll execute(Supplier<AstraToken> token) {
+    public final OutputAll execute(Supplier<AuthToken> token) {
         val unsafeToken = token.get().unsafeUnwrap();
 
         if ($copyToClipboard) {
@@ -38,7 +38,7 @@ public abstract class TokenGetImpl extends AbstractTokenCmd<AstraToken> {
     }
 
     @Override
-    protected Operation<AstraToken> mkOperation() {
+    protected Operation<AuthToken> mkOperation() {
         return new TokenGetOperation(tokenGateway, new TokenGetRequest(profile(), $validate));
     }
 }

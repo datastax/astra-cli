@@ -7,6 +7,8 @@ import com.dtsx.astra.cli.core.datatypes.Either;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.exceptions.internal.config.AstraConfigFileException;
 import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.core.parsers.ini.IniFile;
 import com.dtsx.astra.cli.core.parsers.ini.IniParseException;
@@ -36,6 +38,7 @@ import static com.dtsx.astra.sdk.utils.AstraEnvironment.PROD;
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 public class AstraConfig {
     public static final String TOKEN_KEY = "ASTRA_DB_APPLICATION_TOKEN";
+    public static final String SESSION_TOKEN_KEY = "ASTRA_SESSION_TOKEN";
     public static final String ENV_KEY = "ASTRA_ENV";
     public static final String LOCAL_ENDPOINT_KEY = "ASTRA_LOCAL_ENDPOINT";
 
@@ -106,15 +109,19 @@ public class AstraConfig {
                 new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing profile name: " + msg), configFile)
             );
 
-        val tokenStr = section.lookupKey(TOKEN_KEY)
+        val useAppToken = section.lookupKey(TOKEN_KEY).isPresent();
+
+        val tokenStr = section.lookupKey(useAppToken ? TOKEN_KEY : SESSION_TOKEN_KEY)
             .orElseThrow(() ->
-                new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@"), configFile)
+                new AstraConfigFileException(invalidProfileMsg(section.name(), "Missing required key @'!" + TOKEN_KEY + "!@ or @'!" + SESSION_TOKEN_KEY + "!@"), configFile)
             );
 
-        val token = AstraToken.parse(tokenStr)
-            .getRight(msg ->
+        // a session token is a JWT, which AstraToken.parse rejects (it only accepts AstraCS: tokens)
+        val token = (useAppToken)
+            ? (AuthToken) AstraToken.parse(tokenStr).getRight(msg ->
                 new AstraConfigFileException(invalidProfileMsg(section.name(), "Error parsing @'!" + TOKEN_KEY + "!@: " + msg), configFile)
-            );
+            )
+            : SessionToken.mkUnsafe(tokenStr);
 
         val env = lookupEnvironment(section)
             .getRight(msg ->

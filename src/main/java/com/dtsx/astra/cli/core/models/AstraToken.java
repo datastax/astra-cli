@@ -9,7 +9,7 @@ import lombok.*;
 
 @EqualsAndHashCode
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-public class AstraToken implements Highlightable {
+public final class AstraToken implements AuthToken {
     public static final AstraToken FAKE = AstraToken.parse("AstraCS:fakefakefakefakefakefake:fakefakefakefakefakefakefakefakefakefakefakefakefakefakefakefake").getRight();
 
     private final String token;

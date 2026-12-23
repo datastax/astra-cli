@@ -1,10 +1,10 @@
 package com.dtsx.astra.cli.core.config;
 
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import lombok.ToString;
 
 import java.util.Optional;
@@ -12,11 +12,20 @@ import java.util.Optional;
 @Getter
 @ToString
 @EqualsAndHashCode
-@RequiredArgsConstructor
 public class Profile {
     private final Optional<ProfileName> name;
-    private final AstraToken token;
+    private final AuthToken token;
     private final AstraEnvironment env;
+
+    public Profile(Optional<ProfileName> name, AuthToken token, AstraEnvironment env) {
+        this.name = name;
+        this.token = token;
+        this.env = env;
+    }
+
+    public boolean isSessionToken() {
+        return token instanceof SessionToken;
+    }
 
     public boolean isDefault() {
         return name.map(ProfileName::isDefault).orElse(false);

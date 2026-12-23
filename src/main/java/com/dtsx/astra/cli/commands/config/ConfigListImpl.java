@@ -2,6 +2,8 @@ package com.dtsx.astra.cli.commands.config;
 
 import com.dtsx.astra.cli.core.CliConstants.$Env;
 import com.dtsx.astra.cli.core.completions.impls.AstraEnvCompletion;
+import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.SessionToken;
 import com.dtsx.astra.cli.core.output.formats.OutputAll;
 import com.dtsx.astra.cli.core.output.formats.OutputHuman;
 import com.dtsx.astra.cli.core.output.table.ShellTable;
@@ -14,6 +16,7 @@ import lombok.val;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 
+import java.util.ArrayList;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -47,7 +50,8 @@ public abstract class ConfigListImpl extends AbstractConfigCmd<ListConfigResult>
         var cells = profilesWithoutDefault.stream()
             .map((p) -> sequencedMapOf(
                 "configuration", mkConfigDisplayName(p.name(), p.isInUse()),
-                "env", p.env().name()
+                "env", p.env().name(),
+                "type", p.token() instanceof SessionToken ? "jwt" : "token"
             ))
             .toList();
 
@@ -55,22 +59,32 @@ public abstract class ConfigListImpl extends AbstractConfigCmd<ListConfigResult>
             .anyMatch(ProfileInfo::isInUse);
 
         if (!defaultInUse && res.defaultProfile().isPresent()) {
+            val def = res.defaultProfile().get();
             cells = listAdd(cells, sequencedMapOf(
                 "configuration", "default",
-                "env", res.defaultProfile().get().env().name()
+                "env", def.env().name(),
+                "type", def.token() instanceof SessionToken ? "jwt" : "token"
             ));
         }
 
         val allProdEnv = res.profiles().stream()
             .allMatch(p -> p.env() == AstraEnvironment.PROD);
 
+        val allAstraCsToken = res.profiles().stream()
+            .allMatch(p -> p.token() instanceof AstraToken);
+
         val table = new ShellTable(cells);
 
+        val columns = new ArrayList<String>();
         if (!allProdEnv) {
-            return table.withColumns("env", "configuration");
-        } else {
-            return table.withColumns("configuration");
+            columns.add("env");
         }
+        columns.add("configuration");
+        if (!allAstraCsToken) {
+            columns.add("type");
+        }
+
+        return table.withColumns(columns.toArray(String[]::new));
     }
 
     @Override

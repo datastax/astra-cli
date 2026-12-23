@@ -5,7 +5,7 @@ import com.datastax.astra.client.databases.Database;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.models.DbRef;
 import com.dtsx.astra.cli.core.models.KeyspaceRef;
-import com.dtsx.astra.cli.core.models.AstraToken;
+import com.dtsx.astra.cli.core.models.AuthToken;
 import com.dtsx.astra.cli.core.models.PcuRef;
 import com.dtsx.astra.sdk.pcu.PCUGroupOpsClient;
 import com.dtsx.astra.sdk.pcu.PCUGroupsOpsClient;
@@ -18,7 +18,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.Optional;
 
 public interface APIProvider {
-    static APIProvider mkDefault(CliContext ctx, AstraToken token, AstraEnvironment env) {
+    static APIProvider mkDefault(CliContext ctx, AuthToken token, AstraEnvironment env) {
         return new APIProviderImpl(ctx, token, env, GlobalInfoCache.INSTANCE, GlobalInfoCache.INSTANCE);
     }
 

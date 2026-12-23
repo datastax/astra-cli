@@ -1,0 +1,8 @@
+---- meta ----
+command: astra config get work
+exit_code: 0
+---- output ----
+stdout: [work]
+stdout: ASTRA_SESSION_TOKEN=eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJvYXV0aC11c2VyIn0.c2lnbmF0dXJl
+stdout: ASTRA_ENV=DEV
+---- end ----

@@ -1,5 +1,7 @@
 package com.dtsx.astra.cli.commands.db.cqlsh;
 
+import com.dtsx.astra.cli.commands.AstraTokenRequirement;
+import com.dtsx.astra.cli.commands.RequiresAstraToken;
 import com.dtsx.astra.cli.core.CliConstants.$Db;
 import com.dtsx.astra.cli.core.CliConstants.$Keyspace;
 import com.dtsx.astra.cli.core.CliConstants.$Regions;
@@ -15,6 +17,7 @@ import com.dtsx.astra.cli.operations.db.cqlsh.DbCqlshStartOperation;
 import com.dtsx.astra.cli.operations.db.cqlsh.DbCqlshStartOperation.CqlshRequest;
 import com.dtsx.astra.cli.operations.db.cqlsh.DbCqlshStartOperation.ExecSource;
 import com.dtsx.astra.cli.utils.CliUtils;
+import lombok.experimental.Delegate;
 import lombok.val;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.ParameterException;
@@ -30,7 +33,10 @@ import java.util.Optional;
 import static com.dtsx.astra.cli.core.output.ExitCode.IO_ISSUE;
 import static com.dtsx.astra.cli.utils.StringUtils.NL;
 
-public abstract class CqlshStartImpl extends AbstractCqlshExecCmd {
+public abstract class CqlshStartImpl extends AbstractCqlshExecCmd implements RequiresAstraToken {
+    @Delegate(types = RequiresAstraToken.class)
+    private final AstraTokenRequirement astraReq = new AstraTokenRequirement(this::profile);
+
     @Parameters(
         arity = "0..1",
         completionCandidates = DbNamesCompletion.class,
@@ -101,6 +107,7 @@ public abstract class CqlshStartImpl extends AbstractCqlshExecCmd {
             $requestTimeout,
             regionRef,
             profile(),
+            astraToken(),
             this::readStdin,
             captureOutput
         ));

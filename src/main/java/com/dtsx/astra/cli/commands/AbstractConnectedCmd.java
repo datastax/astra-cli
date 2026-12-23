@@ -17,11 +17,13 @@ import org.jetbrains.annotations.MustBeInvokedByOverriders;
 import org.jetbrains.annotations.Nullable;
 import picocli.CommandLine.ArgGroup;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
 import static com.dtsx.astra.cli.core.output.ExitCode.PARSE_ISSUE;
 import static com.dtsx.astra.cli.core.output.ExitCode.PROFILE_NOT_FOUND;
 
@@ -45,9 +47,62 @@ public abstract class AbstractConnectedCmd<OpRes> extends AbstractOperationalCmd
         super.prelude();
         $connOpts = mergeConnectionOptions();
 
+        failIfAstraCsTokenRequired();
+
         if (!ctx.properties().disableBetaWarnings() && profile().env().isLocal()) {
             ctx.log().warn("Local environments are still in beta and may change without notice.");
         }
+    }
+
+    protected boolean requiresAstraCsToken() {
+        return false;
+    }
+
+    private void failIfAstraCsTokenRequired() {
+        if (!requiresAstraCsToken() || !profile().isSessionToken()) {
+            return;
+        }
+
+        val names = astraCsProfileNames();
+
+        val path = configFilePath();
+        val isDefault = path.equals(AstraConfig.resolveDefaultAstraConfigFile(ctx));
+        val configFileOpt = isDefault ? "" : " -cf " + path;
+
+        val usableName = names.stream().filter(n -> !n.equals(ProfileName.DEFAULT.unwrap())).findFirst(); // 'config use' rejects 'default'
+
+        val hint = (names.isEmpty())
+            ? new Hint("Create a profile with an AstraCS token:", "${cli.name} config create <name> --token <token> [--env <env>]" + configFileOpt)
+            : (usableName.isPresent())
+                ? new Hint("Use a profile with an AstraCS token:", "${cli.name} config use " + usableName.get() + configFileOpt)
+                : new Hint("Use the profile with an AstraCS token:", originalArgs(), "--profile " + names.getFirst());
+
+        throw new AstraCliException(ILLEGAL_OPERATION, """
+          @|bold,red Error: '%s' needs an AstraCS token, but profile '%s' holds a short-lived login token (JWT).|@
+        """.formatted(
+            spec.qualifiedName(" "),
+            profile().nameOrDefault().unwrap()
+        ), List.of(hint));
+    }
+
+    private Path configFilePath() {
+        return switch (profileContext().source()) {
+            case CustomFile(var path, _) -> path;
+            default -> AstraConfig.resolveDefaultAstraConfigFile(ctx);
+        };
+    }
+
+    private List<String> astraCsProfileNames() {
+        val path = configFilePath();
+
+        if (!Files.exists(path)) {
+            return List.of();
+        }
+
+        return AstraConfig.readAstraConfigFile(ctx, path, false).profiles().stream()
+            .filter(p -> p.token() instanceof AstraToken)
+            .map(p -> p.nameOrDefault().unwrap())
+            .toList();
     }
 
     private ConnectionOptions mergeConnectionOptions() {
