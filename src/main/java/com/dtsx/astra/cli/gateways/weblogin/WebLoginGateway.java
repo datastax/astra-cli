@@ -40,6 +40,7 @@ public interface WebLoginGateway extends SomeGateway {
 
     /**
      * Revokes a token on the server so it can no longer be used; revoking a refresh token ends the whole login.
+     * A network error, HTTP 429 or a 5xx answer is retried after a short wait; any other failure is not.
      *
      * @throws AstraCliException if the server advertises no revocation endpoint, cannot be reached or does not answer with HTTP 200
      */

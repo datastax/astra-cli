@@ -8,20 +8,24 @@ import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.help.Example;
 import com.dtsx.astra.cli.core.output.Hint;
 import com.dtsx.astra.cli.core.output.formats.OutputAll;
+import com.dtsx.astra.cli.core.output.formats.OutputHuman;
 import com.dtsx.astra.cli.core.output.prompters.specific.ProfileNamePrompter;
 import com.dtsx.astra.cli.operations.Operation;
 import com.dtsx.astra.cli.operations.config.ConfigUseOperation;
 import com.dtsx.astra.cli.operations.config.ConfigUseOperation.*;
+import com.dtsx.astra.cli.utils.JwtUtils;
 import lombok.val;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Parameters;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
 
 import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
 import static com.dtsx.astra.cli.core.output.ExitCode.PROFILE_NOT_FOUND;
+import static com.dtsx.astra.cli.utils.StringUtils.NL;
 
 @Command(
     name = "use",
@@ -47,18 +51,30 @@ public class ConfigUseCmd extends AbstractConfigCmd<ConfigUseResult> {
     @Override
     public final OutputAll execute(Supplier<ConfigUseResult> result) {
         return switch (result.get()) {
-            case ProfileSetAsDefault(var profileName) -> OutputAll.response("Default profile set to " + ctx.highlight(profileName) + ".");
-            case ProfileNotFound(var profileName) -> throwProfileNotFound(profileName);
+            case ProfileSetAsDefault(var profileName) -> mkResponse(profileName);
+            case ProfileNotFound(var profileName) -> throw profileNotFound(profileName);
             case CantUseDefault() -> throwCantUseDefault();
         };
     }
 
-    private <T> T throwProfileNotFound(ProfileName profileName) {
-        throw new AstraCliException(PROFILE_NOT_FOUND, """
-          @|bold,red Error: A profile with the name '%s' could not be found.|@
-        """.formatted(profileName), List.of(
-            new Hint("See your existing profiles", "${cli.name} config list")
-        ));
+    private OutputAll mkResponse(ProfileName profileName) {
+        val message = "Default profile set to " + ctx.highlight(profileName) + ".";
+        val response = OutputAll.response(message);
+
+        if (!hasExpiredLogin(profileName)) {
+            return response;
+        }
+
+        val note = "The login for profile '" + profileName + "' has expired. It is renewed on the next command that needs it; if that fails, run astra config login " + profileName + ".";
+
+        return OutputAll.instance(() -> OutputHuman.response(message + NL + note), () -> response, () -> response);
+    }
+
+    // Client-side only, the server still validates.
+    private boolean hasExpiredLogin(ProfileName profileName) {
+        return config(false).lookupProfile(profileName)
+            .filter(p -> p.isSessionToken() && JwtUtils.isExpired(p.token().unsafeUnwrap(), Instant.now()))
+            .isPresent();
     }
 
     private <T> T throwCantUseDefault() {

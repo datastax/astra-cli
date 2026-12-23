@@ -13,6 +13,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -20,7 +21,22 @@ import static com.dtsx.astra.cli.core.output.ExitCode.IO_ISSUE;
 
 @RequiredArgsConstructor
 public class WebLoginGatewayImpl implements WebLoginGateway {
+    /** A failure that may go away on its own, such as a network error or a 5xx answer, so the caller can try again. */
+    private static class TransientFailureException extends AstraCliException {
+        TransientFailureException(String message) {
+            super(IO_ISSUE, message);
+        }
+    }
+
+    /** How long to wait before each retry of a revoke, so a short outage does not leave the login active on the server. */
+    private static final List<Duration> REVOKE_RETRY_DELAYS = List.of(Duration.ofMillis(500), Duration.ofMillis(1500));
+
     private final CliContext ctx;
+    private final List<Duration> revokeRetryDelays;
+
+    public WebLoginGatewayImpl(CliContext ctx) {
+        this(ctx, REVOKE_RETRY_DELAYS);
+    }
 
     @Override
     public AccessToken refresh(String tokenUrl, RefreshToken refreshToken, String clientId) {
@@ -51,11 +67,37 @@ public class WebLoginGatewayImpl implements WebLoginGateway {
             throw fail("The login server does not advertise a revocation endpoint.");
         }
 
-        val response = send(revokeUrl, List.of(Map.entry("token", token), Map.entry("client_id", clientId)));
+        for (var retry = 0; ; retry++) {
+            try {
+                revokeOnce(revokeUrl, token, clientId);
+                return;
+            } catch (TransientFailureException e) {
+                if (retry >= revokeRetryDelays.size()) {
+                    throw e;
+                }
 
-        if (response.statusCode() != 200) {
-            throw fail("The login server could not revoke the login (HTTP " + response.statusCode() + ").");
+                ctx.log().debug("WebLoginGateway: revoke failed (", e.getMessage(), "), retrying");
+
+                try {
+                    Thread.sleep(revokeRetryDelays.get(retry));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
         }
+    }
+
+    private void revokeOnce(String revokeUrl, String token, String clientId) {
+        val response = send(revokeUrl, List.of(Map.entry("token", token), Map.entry("client_id", clientId)));
+        val status = response.statusCode();
+
+        if (status == 200) {
+            return;
+        }
+
+        val message = "The login server could not revoke the login (HTTP " + status + ").";
+        throw (status == 429 || status >= 500) ? new TransientFailureException(markup(message)) : fail(message);
     }
 
     private JsonNode postForm(String url, List<Map.Entry<String, String>> form) {
@@ -116,7 +158,7 @@ public class WebLoginGatewayImpl implements WebLoginGateway {
             throw fail("The login was interrupted.");
         } catch (IOException e) {
             ctx.log().exception("WebLoginGateway: network error reaching " + url, e);
-            throw fail("Could not reach the login server.");
+            throw new TransientFailureException(markup("Could not reach the login server."));
         }
 
         ctx.log().debug("WebLoginGateway: response HTTP ", String.valueOf(response.statusCode()));

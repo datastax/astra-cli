@@ -55,10 +55,10 @@ public class AstraConfig {
     public static final String ENV_KEY = "ASTRA_ENV";
     public static final String LOCAL_ENDPOINT_KEY = "ASTRA_LOCAL_ENDPOINT";
 
-    /** The {@code scope} the user asked for with {@code config login --scope}. Written at login only when one was given; reused when {@code config login --name <profile>} logs in again. */
+    /** The {@code scope} the user asked for with {@code config login --scope}. Written at login only when one was given; reused when {@code config login <profile>} logs in again. */
     public static final String GRANT_REQUESTED_SCOPE_KEY = "ASTRA_GRANT_REQUESTED_SCOPE";
 
-    /** The RFC 8707 {@code resource}s sent at login (the {@code --db-endpoint} URLs or {@code --resource}), space-separated. Written at login only when any were sent; reused when {@code config login --name <profile>} logs in again. */
+    /** The RFC 8707 {@code resource}s sent at login (the {@code --db-endpoint} URLs or {@code --resource}), space-separated. Written at login only when any were sent; reused when {@code config login <profile>} logs in again. */
     public static final String GRANT_REQUESTED_RESOURCE_KEY = "ASTRA_GRANT_REQUESTED_RESOURCE";
 
     /** The scope the server actually granted, read from the access token or the token response. Written at login when the server reports one. */

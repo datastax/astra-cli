@@ -330,6 +330,8 @@ public class LoginOperation implements Operation<LoginResult> {
             return new LoginError(exchange.error());
         }
 
+        final LoginSuccess success;
+        final Optional<ReplacedLogin> replacedLogin;
         try {
             val target = request.profileName().or(() -> pickProfile(config, env, exchange.accessToken(), exchange.orgName()));
 
@@ -350,6 +352,12 @@ public class LoginOperation implements Operation<LoginResult> {
             val copiesOfReplacedLogin = config.profilesSharingLogin(savedName).stream()
                 .filter(name -> !name.equals(savedName))
                 .toList();
+
+            // The login being replaced stays valid at the server until it is revoked. It is revoked with its own stored grant,
+            // because this login may have been made against a different login URL.
+            replacedLogin = config.lookupProfile(savedName)
+                .filter(Profile::isSessionToken)
+                .map(old -> new ReplacedLogin(LogoutOperation.tokenToRevoke(config, savedName, old), config.lookupLoginGrant(savedName)));
 
             val token = exchange.accessToken();
             val expiresAt = Instant.now().plusSeconds(exchange.expiresIn());
@@ -375,11 +383,27 @@ public class LoginOperation implements Operation<LoginResult> {
             });
 
             val isDefault = savedName.isDefault() || makeDefault || copiesOfReplacedLogin.contains(ProfileName.DEFAULT);
-            return new LoginSuccess(savedName, isDefault, scope, grantedScope(exchange.accessToken().unsafeUnwrap(), exchange.scope()));
+            success = new LoginSuccess(savedName, isDefault, scope, grantedScope(exchange.accessToken().unsafeUnwrap(), exchange.scope()));
         } catch (Exception e) {
             revokeAfterFailedSave(discovery, exchange);
             throw e;
         }
+
+        // Only now that the new login is saved: a failed revoke must not cost the user the new login, so it is not reported.
+        replacedLogin.ifPresent(this::revokeReplacedLogin);
+        return success;
+    }
+
+    /** The token and stored grant of the login that the new one replaces. */
+    private record ReplacedLogin(String token, Optional<LoginGrant> grant) {}
+
+    private void revokeReplacedLogin(ReplacedLogin replaced) {
+        val revocation = LogoutOperation.revoke(
+            (grant, token) -> webLoginGateway.revoke(grant.revokeEndpoint().orElse(null), token, CLIENT_ID),
+            replaced.grant(),
+            replaced.token()
+        );
+        ctx.log().debug("Login: revoking the replaced login: ", revocation.name());
     }
 
     /**

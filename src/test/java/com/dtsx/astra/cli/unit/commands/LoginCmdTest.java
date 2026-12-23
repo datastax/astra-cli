@@ -21,6 +21,7 @@ import com.sun.net.httpserver.HttpServer;
 import lombok.SneakyThrows;
 import lombok.val;
 import org.assertj.core.api.InstanceOfAssertFactories;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +38,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -2356,6 +2359,175 @@ public class LoginCmdTest {
             assertThat(section.pairs()).filteredOn(p -> tokenKeys.contains(p.key())).hasSize(3);
             assertThat(section.pairs()).filteredOn(p -> p.key().startsWith("ASTRA_GRANT_")).isNotEmpty()
                 .allSatisfy(p -> assertThat(p.value()).doesNotContain(jwt).doesNotContain("refresh-1"));
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Test – the login that a new login replaces is revoked at the server
+    // -----------------------------------------------------------------------------------------
+
+    @Nested
+    class replaced_login {
+        private static final String JWT_1 = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.sig1";
+        private static final String JWT_2 = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMiJ9.sig2";
+
+        /** One entry per revoke call that reached a mock server: {@code <server port>:<token>}. */
+        private final List<String> revokeCalls = new CopyOnWriteArrayList<>();
+        /** The session token the profile held in the config file at the moment the revoke call arrived. */
+        private final java.util.concurrent.atomic.AtomicReference<Optional<String>> tokenSavedAtRevoke = new java.util.concurrent.atomic.AtomicReference<>();
+        private final java.util.concurrent.atomic.AtomicInteger revokeStatus = new java.util.concurrent.atomic.AtomicInteger(200);
+        private final List<HttpServer> servers = new ArrayList<>();
+        private int logins = 0;
+
+        @AfterEach
+        void stopServers() {
+            servers.forEach(s -> s.stop(0));
+        }
+
+        private int portOf(HttpServer server) {
+            return server.getAddress().getPort();
+        }
+
+        /** Runs a full login against a new mock server (kept running, so a later login can revoke at it) that answers the token exchange with {@code jwt} and {@code refreshToken}. */
+        @SneakyThrows
+        private HttpServer loginAs(String profileName, boolean setAsDefault, String jwt, String refreshToken) {
+            val server = newMockAuthServer();
+            servers.add(server);
+            server.createContext("/v2/oauth/token", exchange -> respond(exchange, 200, "application/json",
+                "{\"access_token\":\"" + jwt + "\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"" + refreshToken + "\"}"));
+            server.createContext("/v2/oauth/revoke", exchange -> {
+                revokeCalls.add(portOf(server) + ":" + HttpUtils.formDecode(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)).get("token"));
+                tokenSavedAtRevoke.set(sessionTokenOf(profileName));
+                respond(exchange, revokeStatus.get(), "application/json", "{}");
+            });
+            server.start();
+
+            val future = startOperation(new LoginRequest(
+                Optional.of("http://127.0.0.1:" + portOf(server) + "/v1/login"),
+                Optional.of(ProfileName.mkUnsafe(profileName)),
+                setAsDefault, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
+            ));
+
+            val authorizeUrl = waitForAuthorizeUrl(logins++);
+            assertThat(authorizeUrl).isNotNull();
+            sendCallback(portFrom(authorizeUrl), "fake-code", queryParam(authorizeUrl, "state"));
+
+            assertThat(future.get(10, TimeUnit.SECONDS)).isInstanceOf(LoginOperation.LoginSuccess.class);
+            return server;
+        }
+
+        private Optional<String> sessionTokenOf(String section) {
+            return AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupSection(section).flatMap(s -> s.lookupKey(AstraConfig.SESSION_TOKEN_KEY));
+        }
+
+        @Test
+        void the_old_refresh_token_is_revoked_once_and_only_after_the_new_login_is_saved() {
+            val first = loginAs("work", false, JWT_1, "refresh-1");
+            assertThat(revokeCalls).isEmpty();
+
+            loginAs("work", false, JWT_2, "refresh-2");
+
+            assertThat(revokeCalls).containsExactly(portOf(first) + ":refresh-1");
+            assertThat(tokenSavedAtRevoke.get()).hasValue(JWT_2);
+            assertThat(sessionTokenOf("work")).hasValue(JWT_2);
+        }
+
+        @Test
+        void a_first_login_revokes_nothing() {
+            loginAs("work", true, JWT_1, "refresh-1");
+
+            assertThat(revokeCalls).isEmpty();
+        }
+
+        @Test
+        void the_old_login_is_revoked_at_its_own_stored_endpoint_not_at_the_new_servers() {
+            val first = loginAs("work", false, JWT_1, "refresh-1");
+
+            val second = loginAs("work", false, JWT_2, "refresh-2");
+
+            assertThat(portOf(second)).isNotEqualTo(portOf(first));
+            assertThat(revokeCalls).containsExactly(portOf(first) + ":refresh-1");
+        }
+
+        @Test
+        void a_default_copy_of_the_old_login_does_not_cause_a_second_revoke() {
+            val first = loginAs("work", true, JWT_1, "refresh-1");
+            assertThat(sessionTokenOf("default")).hasValue(JWT_1);
+
+            loginAs("work", false, JWT_2, "refresh-2");
+
+            assertThat(revokeCalls).containsExactly(portOf(first) + ":refresh-1");
+            assertThat(sessionTokenOf("default")).hasValue(JWT_2);
+        }
+
+        @Test
+        void logging_in_as_default_revokes_the_login_that_another_profile_shares() {
+            val first = loginAs("work", true, JWT_1, "refresh-1");
+
+            loginAs("default", false, JWT_2, "refresh-2");
+
+            assertThat(revokeCalls).containsExactly(portOf(first) + ":refresh-1");
+            assertThat(sessionTokenOf("work")).hasValue(JWT_2);
+            assertThat(sessionTokenOf("default")).hasValue(JWT_2);
+        }
+
+        @Test
+        void a_login_in_another_profile_is_not_revoked() {
+            loginAs("work", false, JWT_1, "refresh-1");
+
+            loginAs("other", false, JWT_2, "refresh-2");
+
+            assertThat(revokeCalls).isEmpty();
+            assertThat(sessionTokenOf("work")).hasValue(JWT_1);
+        }
+
+        @Test
+        void a_failed_revoke_still_leaves_the_new_login_saved_and_prints_nothing() {
+            loginAs("work", true, JWT_1, "refresh-1");
+            revokeStatus.set(400);
+
+            loginAs("work", true, JWT_2, "refresh-2");
+
+            assertThat(revokeCalls).hasSize(1);
+            assertThat(sessionTokenOf("work")).hasValue(JWT_2);
+            assertThat(sessionTokenOf("default")).hasValue(JWT_2);
+            assertThat(ctx.rawOutput().stream().map(TestCliContext.OutputLine::unwrap)).noneMatch(l -> l.toLowerCase().contains("revo"));
+        }
+
+        @Test
+        void a_login_saved_without_a_stored_revocation_endpoint_is_replaced_without_a_revoke() {
+            val config = AstraConfig.readAstraConfigFile(ctx.get(), null, true);
+            config.modify(modCtx -> modCtx.createWebProfile(ProfileName.mkUnsafe("work"), SessionToken.mkUnsafe(JWT_1), RefreshToken.mkUnsafe("refresh-1"), Instant.now().plusSeconds(3600), AstraEnvironment.PROD));
+
+            loginAs("work", false, JWT_2, "refresh-2");
+
+            assertThat(revokeCalls).isEmpty();
+            assertThat(sessionTokenOf("work")).hasValue(JWT_2);
+        }
+
+        @Test
+        @SneakyThrows
+        void a_profile_holding_an_astracs_token_is_refused_and_nothing_is_revoked() {
+            AstraConfig.readAstraConfigFile(ctx.get(), null, true).modify(modCtx ->
+                modCtx.createProfile(ProfileName.mkUnsafe("work"), Fixtures.Token, AstraEnvironment.PROD)
+            );
+            val server = newMockAuthServer();
+            servers.add(server);
+            server.createContext("/v2/oauth/revoke", exchange -> {
+                revokeCalls.add("called");
+                respond(exchange, 200, "application/json", "{}");
+            });
+            server.start();
+
+            val result = startOperation(new LoginRequest(
+                Optional.of("http://127.0.0.1:" + portOf(server) + "/v1/login"),
+                Optional.of(ProfileName.mkUnsafe("work")),
+                false, Optional.empty(), List.of(), Optional.empty(), Optional.empty()
+            )).get(10, TimeUnit.SECONDS);
+
+            assertThat(result).isInstanceOf(LoginOperation.LoginError.class);
+            assertThat(revokeCalls).isEmpty();
+            assertThat(AstraConfig.readAstraConfigFile(ctx.get(), null, false).lookupProfile(ProfileName.mkUnsafe("work")).orElseThrow().token()).isEqualTo(Fixtures.Token);
         }
     }
 

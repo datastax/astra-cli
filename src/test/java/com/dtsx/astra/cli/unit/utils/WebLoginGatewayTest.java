@@ -18,6 +18,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,8 @@ public class WebLoginGatewayTest {
 
     private final List<Map<String, String>> requests = new ArrayList<>();
     private int status = 200;
+    private int revokeFailures = Integer.MAX_VALUE; // the revoke endpoint answers with `status` for this many requests, then 200
+    private String base;
     private String responseBody = "{}";
 
     @BeforeEach
@@ -52,12 +55,12 @@ public class WebLoginGatewayTest {
         });
         server.createContext("/v2/oauth/revoke", exchange -> {
             requests.add(HttpUtils.formDecode(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
-            exchange.sendResponseHeaders(status, -1);
+            exchange.sendResponseHeaders(requests.size() <= revokeFailures ? status : 200, -1);
             exchange.close();
         });
         server.start();
-        val base = "http://127.0.0.1:" + server.getAddress().getPort();
-        gateway = new WebLoginGatewayImpl(ctx.get());
+        base = "http://127.0.0.1:" + server.getAddress().getPort();
+        gateway = new WebLoginGatewayImpl(ctx.get(), List.of()); // no retry waits unless a test asks for them
         tokenUrl = base + "/v2/oauth/token";
         revokeUrl = base + "/v2/oauth/revoke";
     }
@@ -153,6 +156,39 @@ public class WebLoginGatewayTest {
             .isInstanceOf(AstraCliException.class)
             .hasMessageContaining("HTTP 500")
             .hasMessageNotContaining("the-refresh-token");
+    }
+
+    @Test
+    void revoke_retries_a_server_error_and_stops_once_it_succeeds() {
+        gateway = new WebLoginGatewayImpl(ctx.get(), List.of(Duration.ZERO, Duration.ZERO));
+        status = 503;
+        revokeFailures = 2;
+
+        gateway.revoke(revokeUrl, "the-refresh-token", "astra-cli");
+
+        assertThat(requests).hasSize(3);
+    }
+
+    @Test
+    void revoke_gives_up_after_the_last_retry() {
+        gateway = new WebLoginGatewayImpl(ctx.get(), List.of(Duration.ZERO, Duration.ZERO));
+        status = 500;
+
+        assertThatThrownBy(() -> gateway.revoke(revokeUrl, "the-refresh-token", "astra-cli"))
+            .hasMessageContaining("HTTP 500");
+
+        assertThat(requests).hasSize(3);
+    }
+
+    @Test
+    void revoke_does_not_retry_a_rejected_request() {
+        gateway = new WebLoginGatewayImpl(ctx.get(), List.of(Duration.ZERO, Duration.ZERO));
+        status = 400;
+
+        assertThatThrownBy(() -> gateway.revoke(revokeUrl, "the-refresh-token", "astra-cli"))
+            .hasMessageContaining("HTTP 400");
+
+        assertThat(requests).hasSize(1);
     }
 
     @Test

@@ -137,12 +137,17 @@ astra config login [<profile>] [-d/--default] [--env prod|dev|test] [--db-endpoi
 - The login server is chosen by the Astra environment: `--env` if given, else the environment of the `--db-endpoint` URLs, else production. The built-in login servers are `accounts.datastax.com` (prod), `dev.accounts.datastax.com` (dev) and `test.accounts.datastax.com` (test); the hidden `--login-url <url>` flag overrides them. The CLI reads that host's metadata from `/.well-known/oauth-authorization-server` and refuses metadata whose `issuer` is not exactly that host.
 - The authorize, token and revocation endpoints come from the metadata. They must use `https` and be on the same host as the login URL.
 - The access token, its refresh token and its expiry are stored in the profile in your `.astrarc`.
+- Logging in again under a profile that already holds a browser login saves the new login first, then revokes the old one at the revocation endpoint stored with it (and not the new login's), like `astra config logout` does. If that revoke fails, the new login is still saved and nothing is printed; the old login then stays valid until it expires.
 
 ### Token renewal
 
 Login tokens are valid for about one hour (per the session-service source). Before a command runs, the CLI renews a login token that has less than 60 seconds left, using the refresh token and the token endpoint stored at login. A command that keeps running, such as one waiting for a database to become active, renews the token again when it is about to expire, and retries once if the server refuses the token. `astra db data-api` (including the Python and JS shells) renews a token with less than 10 minutes left, because the token is embedded in the script it starts and nothing renews it while the shell runs. A shell open for longer than the token lifetime starts failing; start a new one.
 
 Renewal does not widen the grant: per the session-service source, the login server re-issues the scope recorded at login. If a command needs more, log in again with `--scope`. If the login server rejects the refresh token (expired or revoked), the command stops and tells you to log in again, even if the access token is still valid. For any other renewal failure the command stops only when the token has expired. Profiles saved before the grant was recorded have no stored token endpoint; log in again.
+
+### Logging out
+
+`astra config logout [-p profile]` revokes the login's refresh token at the stored revocation endpoint, then removes the profile (and its default copy). Per the session-service source, revoking also expires the linked AstraCS token. The profile is chosen like for other commands: `-p`/`--profile`, then `ASTRA_PROFILE`, then `default`. A network error, HTTP 429 or a 5xx answer from the server is retried twice, and a revoke that still fails never stops the local cleanup and prints nothing. If the revoke call fails or no endpoint is stored, the token stays valid until it expires. With `-o json` the output includes `revokedOnServer` and `refreshTokenRevocation`.
 
 ### Commands that need an AstraCS token
 

@@ -38,7 +38,7 @@ import static com.dtsx.astra.cli.core.output.ExitCode.ILLEGAL_OPERATION;
         "",
         "Opens a browser window to authenticate with Astra Portal.",
         "",
-        "The resulting credentials are written to your configuration file."
+        "The resulting credentials are written to your configuration file. Logging in again under a profile that already holds a browser login revokes the old login."
     }
 )
 @Example(
