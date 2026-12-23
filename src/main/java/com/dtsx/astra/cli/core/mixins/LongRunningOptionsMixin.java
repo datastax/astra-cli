@@ -4,6 +4,7 @@ import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.exceptions.AstraCliException;
 import com.dtsx.astra.cli.core.exceptions.internal.cli.CongratsYouFoundABugException;
 import com.dtsx.astra.cli.core.exceptions.internal.cli.OptionValidationException;
+import com.dtsx.astra.sdk.exception.AuthenticationException;
 import lombok.val;
 import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
@@ -12,6 +13,7 @@ import picocli.CommandLine.Spec;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -62,12 +64,26 @@ public final class LongRunningOptionsMixin {
         this.timeout = Optional.of(timeout);
     }
 
-    public static <S> Duration awaitGenericStatus(CliContext ctx, String thing, S target, Supplier<S> fetchStatus, Function<S, String> highlightStatus, Duration timeout) {
+    /**
+     * {@code renewToken} is called when the server refuses the token, and returns whether it was replaced. If so, that status check is retried once.
+     */
+    public static <S> Duration awaitGenericStatus(CliContext ctx, String thing, S target, Supplier<S> fetchStatus, BooleanSupplier renewToken, Function<S, String> highlightStatus, Duration timeout) {
+        Supplier<S> fetchRenewingToken = () -> {
+            try {
+                return fetchStatus.get();
+            } catch (AuthenticationException e) {
+                if (!renewToken.getAsBoolean()) {
+                    throw e;
+                }
+                return fetchStatus.get();
+            }
+        };
+
         try {
             val startTime = System.currentTimeMillis();
 
             var status = new AtomicReference<>(
-                ctx.log().loading("Fetching initial status of %s".formatted(thing), (_) -> fetchStatus.get())
+                ctx.log().loading("Fetching initial status of %s".formatted(thing), (_) -> fetchRenewingToken.get())
             );
 
             if (status.get().equals(target)) {
@@ -111,7 +127,7 @@ public final class LongRunningOptionsMixin {
                                     .formatted(thing, highlightStatus.apply(target), highlightStatus.apply(status.get()), elapsed.toSeconds())
                             );
 
-                            status.set(fetchStatus.get());
+                            status.set(fetchRenewingToken.get());
                         }
 
                         Thread.sleep(1000);

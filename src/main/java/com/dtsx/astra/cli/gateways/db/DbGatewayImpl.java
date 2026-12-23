@@ -33,7 +33,6 @@ import static com.dtsx.astra.sdk.db.domain.DatabaseStatusType.*;
 public class DbGatewayImpl implements DbGateway {
     private final CliContext ctx;
     private final APIProvider api;
-    private final AuthToken token;
     private final AstraEnvironment env;
     private final DbCache dbCache;
 
@@ -100,7 +99,7 @@ public class DbGatewayImpl implements DbGateway {
         // but I wouldn't rely on this behavior in the long-term. Need to push for a proper /resume endpoint.
         val endpoint = api.apiEndpoint(ref, env) + "/fake";
 
-        val response = HttpUtils.GET(endpoint, c -> c, r -> r.header("Token", token.unsafeUnwrap()));
+        val response = HttpUtils.GET(endpoint, c -> c, r -> r.header("Token", api.tokenSource().get().unsafeUnwrap()));
 
         if (response.statusCode() != 503) {
             throw new AstraCliException(IO_ISSUE, """
@@ -119,6 +118,7 @@ public class DbGatewayImpl implements DbGateway {
             "database %s".formatted(ctx.highlight(ref)),
             target,
             () -> findOne(ref).getStatus(),
+            api.tokenSource()::renew,
             ctx::highlight,
             timeout
         );

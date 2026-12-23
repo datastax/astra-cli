@@ -1,6 +1,7 @@
 package com.dtsx.astra.cli.gateways;
 
 import com.dtsx.astra.cli.core.completions.CompletionsCache;
+import com.dtsx.astra.cli.core.config.SessionTokenSource;
 import com.dtsx.astra.cli.core.models.AuthToken;
 import com.dtsx.astra.cli.gateways.db.DbGateway;
 import com.dtsx.astra.cli.gateways.db.cdc.CdcGateway;
@@ -50,6 +51,12 @@ public interface GatewayProvider {
     UserGateway mkUserGateway(AuthToken token, AstraEnvironment env, CompletionsCache userCompletionsCache);
 
     UpgradeGateway mkUpgradeGateway();
+
+    /**
+     * Makes the gateways of this command renew a browser login while the command runs, instead of sending the token it started with.
+     * Applies to gateways made with the token {@code login} was created for; any other token stays fixed.
+     */
+    default void useSessionLogin(SessionTokenSource login) {}
 
     WebLoginGateway mkWebLoginGateway();
 }

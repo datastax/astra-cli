@@ -3,6 +3,7 @@ package com.dtsx.astra.cli.operations;
 import com.datastax.astra.internal.api.AstraApiEndpoint;
 import com.dtsx.astra.cli.core.CliContext;
 import com.dtsx.astra.cli.core.config.AstraConfig;
+import com.dtsx.astra.cli.core.config.AstraConfig.LoginGrant;
 import com.dtsx.astra.cli.core.config.Profile;
 import com.dtsx.astra.cli.core.config.ProfileName;
 import com.dtsx.astra.cli.core.models.DbRef;
@@ -14,6 +15,7 @@ import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway;
 import com.dtsx.astra.cli.operations.LoginOperation.LoginResult;
 import com.dtsx.astra.cli.utils.HttpUtils;
 import com.dtsx.astra.cli.utils.JsonUtils;
+import com.dtsx.astra.cli.utils.JwtUtils;
 import com.dtsx.astra.sdk.utils.ApiLocator;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import com.sun.net.httpserver.HttpExchange;
@@ -47,6 +49,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
+import static com.dtsx.astra.cli.core.config.WebLoginRefresher.CLIENT_ID;
+
 /**
  * Logs the user in through the browser so the CLI gets a short-lived OAuth token instead of a static AstraCS token.
  * The result is a profile in the config file holding the access token, its refresh token and its expiry.
@@ -65,7 +69,6 @@ import java.util.stream.Collectors;
 public class LoginOperation implements Operation<LoginResult> {
     private static final int TIMEOUT_SECONDS = 300;
     private static final String CALLBACK_PATH = "/callback";
-    private static final String CLIENT_ID = "astra-cli";
     private static final String METADATA_PATH = "/.well-known/oauth-authorization-server";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
@@ -351,9 +354,20 @@ public class LoginOperation implements Operation<LoginResult> {
             val token = exchange.accessToken();
             val expiresAt = Instant.now().plusSeconds(exchange.expiresIn());
 
+            val grant = new LoginGrant(
+                scope,
+                resources,
+                grantedScope(exchange.accessToken().unsafeUnwrap(), exchange.scope()),
+                JwtUtils.audiences(exchange.accessToken().unsafeUnwrap()),
+                discovery.authorizationEndpoint(),
+                discovery.tokenEndpoint(),
+                Optional.ofNullable(discovery.revocationEndpoint())
+            );
+
             config.modify(modCtx -> {
                 modCtx.deleteProfile(savedName);
                 modCtx.createWebProfile(savedName, token, exchange.refreshToken(), expiresAt, env);
+                modCtx.setLoginGrant(savedName, grant);
                 copiesOfReplacedLogin.forEach(copy -> modCtx.copyProfile(savedName, copy));
                 if (makeDefault && !savedName.isDefault()) {
                     modCtx.setDefault(savedName);
