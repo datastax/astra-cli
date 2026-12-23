@@ -40,6 +40,8 @@ import com.dtsx.astra.cli.gateways.upgrade.UpgradeGatewayImpl;
 import com.dtsx.astra.cli.gateways.user.UserGateway;
 import com.dtsx.astra.cli.gateways.user.UserGatewayCompletionsCacheWrapper;
 import com.dtsx.astra.cli.gateways.user.UserGatewayImpl;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGatewayImpl;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.RequiredArgsConstructor;
 
@@ -122,6 +124,11 @@ public class GatewayProviderImpl implements GatewayProvider {
     @Override
     public UpgradeGateway mkUpgradeGateway() {
         return new UpgradeGatewayImpl(ctx());
+    }
+
+    @Override
+    public WebLoginGateway mkWebLoginGateway() {
+        return new WebLoginGatewayImpl(ctx());
     }
 
     private APIProvider apiProvider(AuthToken token, AstraEnvironment env) {

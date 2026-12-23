@@ -114,10 +114,29 @@ astra setup
 
 The `astra config` subcommands can be further used to manage your configuration profiles.
 
+Alternatively, `astra config login` signs you in through your browser (OAuth2 with PKCE), where you choose your organization and role, and saves the resulting session token as a profile.
+
 Each profile holds one kind of credential:
 
 - a browser-login session token (`ASTRA_SESSION_TOKEN`), a short-lived JWT written by `astra config login`;
 - an AstraCS token (`ASTRA_DB_APPLICATION_TOKEN`), written by `astra setup` or `astra config create --token`. AstraCS tokens are still supported and behave as before, and the CLI does not check them for login expiry.
+
+`astra config login` will not overwrite a profile that holds an AstraCS token; pick another profile name instead (`astra config login <name>`).
+
+### Logging in with the browser
+
+```bash
+astra config login [<profile>] [-d/--default] [--env prod|dev|test] [--db-endpoint <endpoint>[,<endpoint>...]] [--scope "<scopes>"]
+```
+
+- A name you pass is always used. Without one, `astra config login` updates the login profile you already have for that organization and environment, even if you renamed it. Otherwise it creates a profile named after the organization, or `default` if there is no default profile and the name is unavailable. If none of these work, it asks you for a name.
+- Without a name, the profile also becomes the default when you have no default profile yet.
+- Pass `-d` / `--default` to set the created profile as the default profile.
+- The organization and role are chosen in the browser. There is no role flag.
+- `--db-endpoint <endpoint>` requests access to those databases: each endpoint is sent as an RFC 8707 `resource`. Pass a comma-separated list (or repeat the flag) to request several databases, which must all be in the same Astra environment. `--scope` requests a space-delimited scope. The consent screen can preselect or narrow what you asked for; if the granted scope differs from the requested one, the CLI tells you.
+- The login server is chosen by the Astra environment: `--env` if given, else the environment of the `--db-endpoint` URLs, else production. The built-in login servers are `accounts.datastax.com` (prod), `dev.accounts.datastax.com` (dev) and `test.accounts.datastax.com` (test); the hidden `--login-url <url>` flag overrides them. The CLI reads that host's metadata from `/.well-known/oauth-authorization-server` and refuses metadata whose `issuer` is not exactly that host.
+- The authorize, token and revocation endpoints come from the metadata. They must use `https` and be on the same host as the login URL.
+- The access token, its refresh token and its expiry are stored in the profile in your `.astrarc`.
 
 ### Commands that need an AstraCS token
 
@@ -590,6 +609,7 @@ The Astra CLI will now respect the `$XDG_DATA_HOME` and `$XDG_CONFIG_HOME` envir
     <li>removed `astra-init` script in favor of the `astra compgen` command</li>
     <li>removed `astra login` since it was just an alias of `astra setup`</li>
     <li>`setup` command has been completely rewritten and improved to be much more interactive and user-friendly</li>
+    <li>`astra config login` is back as a browser login (OAuth2 with PKCE): you pick your organization and role in the browser, and the resulting session token is stored in your `.astrarc`</li>
     <li>fewer API calls will be made due to better internal caching and logic (commands may be much faster now!)</li>
     <li>fixed inconsistent shell coloring in places (--no-color now definitively works everywhere)</li>
     <li>fixed issues with not being able to use IDs in place of names in some places (e.g. `db delete [id]`)</li>

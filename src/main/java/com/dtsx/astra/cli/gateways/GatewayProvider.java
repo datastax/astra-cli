@@ -17,6 +17,7 @@ import com.dtsx.astra.cli.gateways.streaming.StreamingGateway;
 import com.dtsx.astra.cli.gateways.token.TokenGateway;
 import com.dtsx.astra.cli.gateways.upgrade.UpgradeGateway;
 import com.dtsx.astra.cli.gateways.user.UserGateway;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 
 public interface GatewayProvider {
@@ -49,4 +50,6 @@ public interface GatewayProvider {
     UserGateway mkUserGateway(AuthToken token, AstraEnvironment env, CompletionsCache userCompletionsCache);
 
     UpgradeGateway mkUpgradeGateway();
+
+    WebLoginGateway mkWebLoginGateway();
 }

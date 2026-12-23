@@ -19,6 +19,7 @@ import com.dtsx.astra.cli.gateways.streaming.StreamingGateway;
 import com.dtsx.astra.cli.gateways.token.TokenGateway;
 import com.dtsx.astra.cli.gateways.upgrade.UpgradeGateway;
 import com.dtsx.astra.cli.gateways.user.UserGateway;
+import com.dtsx.astra.cli.gateways.weblogin.WebLoginGateway;
 import com.dtsx.astra.sdk.utils.AstraEnvironment;
 import lombok.AllArgsConstructor;
 import lombok.NoArgsConstructor;
@@ -114,6 +115,10 @@ public class GatewayProviderMock implements GatewayProvider {
         return returnIfEnabled(UpgradeGateway.class);
     }
 
+    public WebLoginGateway webLoginGateway() {
+        return returnIfEnabled(WebLoginGateway.class);
+    }
+
     @Override
     public DbGateway mkDbGateway(AuthToken token, AstraEnvironment env, CompletionsCache dbCompletionsCache) {
         return dbGateway();
@@ -187,6 +192,11 @@ public class GatewayProviderMock implements GatewayProvider {
     @Override
     public UpgradeGateway mkUpgradeGateway() {
         return upgradeGateway();
+    }
+
+    @Override
+    public WebLoginGateway mkWebLoginGateway() {
+        return webLoginGateway();
     }
 
     public GatewayProviderMock withInstance(SomeGateway instance) {
